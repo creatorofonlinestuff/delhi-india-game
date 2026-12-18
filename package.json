@@ -1,0 +1,13 @@
+{
+  "name": "indian-road-trip-game",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "npm --prefix delhi-india-game run dev",
+    "start": "npm --prefix delhi-india-game run start",
+    "build": "npm --prefix delhi-india-game run build",
+    "preview": "npm --prefix delhi-india-game run preview",
+    "lint": "npm --prefix delhi-india-game run lint",
+    "test": "npm --prefix delhi-india-game run test"
+  }
+}
