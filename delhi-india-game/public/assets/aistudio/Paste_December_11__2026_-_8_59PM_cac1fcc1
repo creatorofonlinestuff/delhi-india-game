@@ -1,0 +1,358 @@
+# Gurugram → Kasauli Simulation: What Went Wrong, and a Legal Way to Get Genuine Roads
+
+**The core finding.** The build isn't failing because AI Studio is "bad at visuals." It was pointed at the wrong target, and it took the easy path. The screenshot you shared earlier shows a dashboard with cruise control, voice commands, a radio and a minimap, laid over a world of box buildings, lollipop trees and a flat grey road. The effort went into gadgets, and the road, the sky and the places were never built from real data.
+
+There is also a rule you need to know before building the "exact Google Maps drive." Google's terms bar you from extracting road geometry from Google's data and using it to build your own world. Google's data may be displayed, not harvested. That changes the method but not the goal. You can still get genuine roads that look like the real drive, built from OpenStreetMap data, and use Google only where it is allowed to appear.
+
+I can't see your code. Everything below about what AI Studio did comes from the screenshot, your prompts, and how these builds typically fail. I flag where that is inference.
+
+***
+
+## 1. What AI Studio did wrong
+
+### 1.1 It built the dashboard instead of the drive
+
+Your pasted prompt asked for two things at once: illumination effects that toggle for evening and tunnel segments, and an adaptive cruise control toggle. A model facing that choice does the cheap one first. A cruise control button is a few lines of UI. A believable tunnel exit, with exposure adapting, haze, shadows and a lit road, takes many layers of work.
+
+The screenshot shows the result. Count the HUD items: a speedometer, gear indicator, "SPR" badge, temperature, trip distance, altitude, fuel gauge, Snap, Voice Cmd, radio with "PWR OFF," Nature and Traffic toggles, a "Plan [M]" button, a junction zoom card, and a minimap. That is fifteen interface elements and no recognisable place. Your complaint, "despite endless artifacts of realistic views and fail to use them to improve the product," fits this exactly. It had the research and the reference material, and it used neither for the world.
+
+### 1.2 The world isn't derived from anything real
+
+What is visible in the frame:
+
+- **Buildings** are boxes with one repeating window texture and a billboard saying "Gurugram – Start Point." No landmark is recognisable. A real Gurugram skyline has distinct towers, varied heights and glass facades, and your drive's opening is the one moment players use to decide whether the world is real.
+- **Trees** are spheres on sticks in an even pattern.
+- **The road** is a flat grey strip with thin lane lines. There's no wear, no shoulder, no median detail, no gantry signs, and the horizon is a pale haze.
+- **There's no sky,** so nothing has depth or time of day.
+- **The mirror** shows a flat green-and-grey band.
+- **The cockpit** (A-pillar and bonnet) takes up a large wedge of the view.
+
+This is consistent with a world made of placeholder primitives positioned by hand or at random, not generated from road and building data. I can't confirm from a screenshot whether any real route data is loaded, but nothing visible depends on it. The minimap does show real map labels, which means the real map exists as an overlay while the 3D world ignores it.
+
+### 1.3 The minimap shows the problem
+
+The minimap carries a Google logo and map-data attribution, with local labels such as "Satvam Villas" visible. That tells you the app has access to real map content for display. The 3D scene is not connected to it. That gap is why the drive "doesn't match your vision": the real road lives in a corner widget, and the game world lives somewhere else.
+
+Overlaying a Google map in the app is fine, since Google's rules allow its content to be displayed on a Google Map with attribution. The problem comes when someone tries to turn that map's roads into game roads (Section 2). [cloud.google](https://cloud.google.com/maps-platform/terms/maps-service-terms?hl=en)
+
+### 1.4 The clutter breaks the frame
+
+- The junction card and minimap cover the lower-left of the windshield.
+- Map labels bleed through the card, so text overlaps text.
+- The speedometer reads 0 km/h, so the player starts parked in a static scene.
+- The console shows 2 errors and 2 warnings, which suggests something may be failing silently.
+
+### 1.5 It missed the time target
+
+The title says "7-Min Highway Drive." Your target has been 5–6 minutes, and you now say 6–7. Either way, a title with a number is a promise, and there is no evidence the build enforces it. Without a time budget tied to a route-progress function, a drive's length is whatever the car speed happens to produce.
+
+### 1.6 The process failed, not just the output
+
+These are the patterns I'd expect when you ask a model for a large creative build in one pass:
+
+| Failure | Evidence | Cause |
+|---|---|---|
+| Feature creep | HUD with fifteen elements | Gadgets are easier than world-building |
+| Placeholder assets | Box towers, lollipop trees | No asset pipeline or data source |
+| No verification | Console errors, overlapping labels | No testing or screenshot review |
+| Ignored feedback | The same flat look after repeated complaints | No gated phases or acceptance tests |
+| Vague time target | "7-Min" title, no budget | No route-progress model |
+| Real map not used for geometry | Google map in a widget only | No data-to-world pipeline |
+
+The fix has to change the process. A longer prompt won't do it. A gated build, with the data pipeline first and evidence at each step, will.
+
+### 1.7 Where I'd push back on the framing
+
+You asked me to justify that AI Studio did wrong, so here is a fair accounting. AI Studio did several things you asked for. It produced a playable first-person drive, a cockpit, a minimap and a working HUD. The problem is that those were not your priorities, and several of the missing items are hard in a browser. Photorealistic road rendering from live Google data is not allowed (Section 2), and fully matching a 300 km route at true scale isn't possible in 6–7 minutes. A build can be much better than this one, but a browser scene won't match the real road pixel for pixel. The honest target is "recognisably the same road, with the same character, in the same order."
+
+***
+
+## 2. The "exact Google Maps drive" and what you may do with Google's data
+
+### 2.1 What Google's terms say
+
+Google Maps Platform terms are explicit about extraction and derived content. The key points from the policy pages:
+
+- **No extraction.** Don't export, extract or scrape Google Maps content for use outside the Services. Examples include bulk downloading map tiles, Street View images, directions, roads information and elevation values. [developers.google](https://developers.google.cn/maps/documentation/javascript/policies)
+- **No derived content.** Don't create content based on Google Maps content. Examples given: don't trace or digitise features from satellite imagery, and don't build 3D or terrain models. The terms add that you may not trace or digitise roadways or building outlines from the Maps JavaScript API satellite map, create 3D building models from its 45° imagery, or build terrain models from Elevation API values. [developers.google](https://developers.google.com/maps/documentation/tile/policies)
+- **Routes API:** you may use results without a Google map, but you must not use Routes API content together with a non-Google map. Latitude and longitude values can be cached for up to 30 consecutive calendar days and then must be deleted. Results displayed on a map must be on a Google Map. [cloud.google](https://cloud.google.com/maps-platform/terms/maps-service-terms?hl=en)
+- **Roads API:** results may be displayed on Google Maps but not on non-Google maps. [developers.google](https://developers.google.cn/maps/documentation/roads/policies?authuser=160)
+- **Photorealistic 3D Tiles:** applications should use the Map Tiles API for visualisation, and may not use it for image analysis, machine interpretation, object detection, geodata extraction or resale, or offline use. Google also states that programmatically reading and recording measurements such as heights, distances or elevations from the 3D imagery is derivative and prohibited. You may overlay your own 3D objects, as long as they are not extracted, traced or derived by hand or machine from the tiles. A compliant 3D tiles renderer must display copyright attribution. [developers.google](https://developers.google.com/maps/documentation/tile/policies)
+
+### 2.2 What that means for your game
+
+| Idea | Allowed? | Why |
+|---|---|---|
+| Show a Google Map minimap with attribution | Yes | Display on a Google Map is the intended use  [developers.google](https://developers.google.cn/maps/documentation/javascript/policies) |
+| Show the Photorealistic 3D Tiles as a scenic backdrop with attribution | Yes, if you follow the policies | Visualisation use  [developers.google](https://developers.google.com/maps/documentation/tile/policies) |
+| Call Routes API to get the Gurugram–Kasauli route and use the polyline as the game's road centreline | **No, or at best a serious terms risk** | The route is Google Maps Content, and building game roads from it is derived use outside the Services  [developers.google](https://developers.google.cn/maps/faq); also can't be used with a non-Google map  [cloud.google](https://cloud.google.com/maps-platform/terms/maps-service-terms?hl=en) |
+| Trace road shapes from Google satellite imagery or 3D tiles | **No** | Tracing and digitising are expressly prohibited  [cloud.google](https://cloud.google.com/archive/maps-platform/terms-20260623?hl=zh-CN) |
+| Sample Elevation API to build terrain | **No** | Terrain models from elevation values are prohibited  [cloud.google](https://cloud.google.com/archive/maps-platform/terms-20260623?hl=zh-CN) |
+| Download Street View images to texture the game | **No** | Bulk download of Street View is barred  [developers.google](https://developers.google.com/maps/documentation/mapmanagement/policies) |
+| Cache Google road coordinates permanently | **No** | 30-day limit on lat/lng caching  [cloud.google](https://cloud.google.com/maps-platform/terms/maps-service-terms?hl=en) |
+| Look at Google Maps and Street View in a browser to *check* that your own road looks similar | Yes, in the ordinary sense of viewing | Viewing isn't extraction. Don't scrape or automate it |
+
+I am not your lawyer, and the terms are updated periodically, so read the current Terms of Service and Service Specific Terms yourself and, if this will be published or monetised, get a legal opinion. A personal prototype is less exposed than a public product, but building the project on a foundation you can't ship is wasted work.
+
+### 2.3 The lawful way to get genuine roads
+
+Use a data source that permits what you need.
+
+**OpenStreetMap (OSM) for road geometry.** OSM is a community-built map database. Overpass API is a read-only API that serves custom-selected parts of the OSM map data, and OSM roads carry a `highway=*` tag (motorway, trunk, primary and so on). OSM data is licensed under the Open Database Licence, which requires attribution and has share-alike conditions for derived databases. That is background knowledge, not something I retrieved in this round, so read OSM's current licence and attribution guidance before you publish. [wiki.openstreetmap](https://wiki.openstreetmap.org/wiki/Overpass_API)
+
+**A non-Google elevation source for terrain.** Use public elevation data, such as the Shuttle Radar Topography Mission, Copernicus DEM or similar, which are available as open datasets. Check each dataset's licence.
+
+**A non-Google router if you need route computation.** Open-source routers such as OSRM, Valhalla and GraphHopper can compute routes over OSM data. These come from background knowledge. Alternatively, define the route yourself by listing the highways and junctions you want (Section 3.1), which gives you more control than an automated router.
+
+**Google for display only.**
+- Keep the Google Map minimap, with attribution, as a display element.
+- Optionally render Photorealistic 3D Tiles as a distant backdrop or cinematic layer through a compliant renderer, with attribution shown. The 3D Tiles Renderer library has a Google tiles class that handles the API key and reads tile credits . [developers.google](https://developers.google.com/maps/documentation/tile/3d-tiles)
+- Never feed those into the physics, road mesh, or sign generation.
+
+**A clean separation.** Google content stays on screen as Google content. Your own world is built from OSM and open elevation. That is also better engineering, because OSM gives you lane counts, ramp geometry, tunnel and bridge flags and sign text tags, which a rendered tile can't.
+
+### 2.4 "Genuine roads should look similar": defining similar
+
+You need a test for "similar," or it stays a feeling. Use four levels:
+
+1. **Topology:** the sequence of roads, forks and junctions matches the real route. Gurugram launch, NH 44 north, the right fork at Ambala toward Chandigarh, the Himalayan Expressway, Parwanoo, Dharampur, the climb .
+2. **Geometry:** curvature, lane count, divider type and elevation profile follow OSM data and your elevation source. Plot the curvature of your game road against the OSM centreline and require a close match.
+3. **Furniture:** toll plazas in the right order (Murthal, Panipat, Ambala–Chandigarh, Chandimandir, Parwanoo ), correct sign text and distances, tunnel positions.
+4. **Character:** the feel of each stretch, such as dhabas at Murthal, the foothill pines and the hairpin climb .
+
+You verify levels 1–2 with data and tests, and levels 3–4 with a human who has driven the road or can compare against the real thing by eye.
+
+***
+
+## 3. Building the real road: the pipeline
+
+### 3.1 Freeze the route
+
+Decide the route once, in writing. A source describes the corridor as Delhi, Sonipat, Panipat, Karnal, Kurukshetra, Ambala, Zirakpur, Panchkula or Pinjore, Parwanoo, Dharampur and Kasauli , and notes the NH 44 corridor with food plazas at Murthal, Karnal and Ambala Cantt . The Ambala fork to Chandigarh and the Himalayan Expressway with tunnels into Parwanoo are described in the same guide .
+
+For the first leg, from Gurugram to the NH 44 corridor, choose a specific path (for example, via the Delhi side or the Dwarka and KMP approach). Sources differ, and your map data will let you check. Write down the chosen road names and `ref` values.
+
+Total distance varies by source, from about 300 km on one toll listing to 338 km on a cab quote . Compute your own from the frozen geometry.
+
+### 3.2 Extract from OSM
+
+Run these steps on your own computer, not inside AI Studio, so the game ships with static data and doesn't depend on a live API.
+
+1. Query Overpass for ways with `highway=motorway|trunk|primary|*_link`, `ref=NH 44` and related references, within a corridor around your route. Overpass is read-only and designed for this kind of selected extract  [wiki.openstreetmap](https://wiki.openstreetmap.org/wiki/Overpass_API). Respect its usage limits and consider a regional extract file for heavy use.
+2. Keep tags: `lanes`, `oneway`, `maxspeed`, `surface`, `bridge`, `tunnel`, `layer`, `destination`, `ref`, `name`, `junction`, and the toll tags.
+3. Build a graph. Merge ways into carriageways: a dual carriageway in OSM is usually two oneway ways, which gives you each direction's heading and solves the "sign shows opposite direction" bug.
+4. Compute the route as a path through the graph and store it as `route.json`.
+5. Extract nearby features for dressing: toll booths, service areas, bridges, tunnels, buildings of interest, railway lines (the Kalka–Shimla line near Dharampur ).
+
+A sketch of the Overpass idea (check syntax and tags against your corridor):
+
+```
+[out:json][120];
+(
+  way["highway"~"motorway|trunk|primary"]["ref"~"NH 44|NH 5|NH 152"](bbox);
+  way["highway"~"motorway_link|trunk_link|primary_link"](bbox);
+);
+out geom tags;
+```
+
+Run it per segment bounding box. I haven't verified the exact `ref` values on this corridor; inspect the results and adjust. You can also use Overpass Turbo to see the data first. [wiki.openstreetmap](https://wiki.openstreetmap.org/wiki/Map_Usage)
+
+### 3.3 Turn centrelines into drivable roads
+
+- **Smooth** the centreline with a spline so polygon points don't create jittery steering.
+- **Lane geometry:** use the `lanes` tag, defaulting by road class when missing, and validate against what you can see on a map by eye.
+- **Median:** for dual carriageways, build a median with barrier or planting, depending on stretch.
+- **Super-elevation:** bank curves according to radius and speed.
+- **Elevation:** sample your open elevation data along the centreline and smooth it, so grades are plausible. The climb to Kasauli must rise, and the earlier sources describe a winding road of about 12–14 km after Dharampur .
+- **Bridges and tunnels:** use `bridge` and `tunnel` flags to raise or enclose the road. Make sure the Himalayan Expressway tunnels exist where the data says they do .
+- **Interchanges:** classify each from OSM ramp topology (diamond, trumpet, cloverleaf variants), then spot-check against a map by eye. Assign a visual style to each, as in the earlier interchange discussion.
+- **Surface:** assign materials by `surface` and road class: smooth dark asphalt on expressway, patched and narrower on the hill road .
+
+### 3.4 Signs from data
+
+Generate every sign from `destination` and `ref` tags and the route progress function `routeProgress(s)`. Rules:
+
+- A sign belongs to a carriageway and faces its travel direction, so it can only name destinations ahead on that carriageway. This removes the opposite-direction bug you reported.
+- The distance on a sign equals the remaining real route distance at its position. Test this automatically.
+- Use real conventions: green gantries on expressways, blue for services, brown or white for tourist information. Use Hindi and English where signs do. Verify typography by eye against real photos you take or find yourself, not by scraping.
+
+### 3.5 Terrain and surroundings
+
+- Use open elevation for the mountains. Add procedural detail on top (rocks, soil colour), because raw elevation is coarse.
+- Place buildings from OSM footprints where available, with heights from tags or sensible defaults by area. Near Gurugram this gives real clusters of towers instead of an even grid.
+- Land use (`landuse`, `natural`) tells you where to put fields, forest and built-up areas.
+- Use OSM railway lines to place the Kalka–Shimla track for the toy train moment .
+- Distant backdrop: either a procedural mountain silhouette or the Photorealistic 3D Tiles, shown as a visual layer only. [developers.google](https://developers.google.com/maps/documentation/tile/policies)
+
+### 3.6 Verification: how you prove it looks similar
+
+Make a checklist of about 40 checkpoints along the route, each with a km position and a short description, and have a human check each against Google Maps and Street View in a normal browser session. Viewing is fine; automating or downloading is not. [developers.google](https://developers.google.com/maps/documentation/mapmanagement/policies)
+
+| Checkpoint | What to compare |
+|---|---|
+| Start in Gurugram | Road type, lane count, skyline direction |
+| First major interchange | Ramp shape and order |
+| Entering NH 44 | Median, lane count, signage style |
+| Murthal food-plaza stretch | Position and layout relative to the road  |
+| Toll plazas (five) | Order and number of lanes  |
+| Karnal and Ambala | Bypass versus through-road, fork direction  |
+| Ambala–Chandigarh branch | The right fork  |
+| Zirakpur flyovers | Structure order |
+| Himalayan Expressway tunnels | Position and count  |
+| Parwanoo | Gate and toll  |
+| Dharampur turn | Junction and railway proximity  |
+| Hairpins | Bend count, sequence and approximate spacing |
+| Kasauli arrival | Road into town, Mall Road area  |
+
+Add a pass or fail and a note per row. A good result is that a person who knows the road recognises it from the checkpoint order and character alone.
+
+Automated checks, using only your own data:
+- Curvature profile of the game road versus the OSM centreline.
+- Lane count per segment versus OSM.
+- Total length versus your frozen route length.
+- Every sign distance versus the route progress function.
+
+***
+
+## 4. The 6–7 minute time budget and saving
+
+### 4.1 You can't drive 300 km in 6.5 minutes at true scale
+
+At 6.5 minutes, even a generous 30 km of real-scale driving needs a speed of about 277 km/h. Covering the full route of roughly 300–340 km  needs a compression factor of 50 to 60. So the drive has to be a **montage with variable scale**, as proposed earlier. Real-scale near-1:1 on the places that deserve it, time-warp elsewhere.
+
+### 4.2 A 6.5-minute budget (390 seconds)
+
+| Act | Route | Game time | Scale | Purpose |
+|---|---|---|---|---|
+| 1. Gurugram launch | ~25 km | 50 s | ~1:20 | Skyline, first interchange, dawn |
+| 2. NH 44 run | ~150 km | 85 s | ~1:55 | Toll rhythm, dhaba strip, light change  |
+| 3. Ambala fork and Chandigarh road | ~45 km | 55 s | ~1:30 | The fork, Zirakpur flyovers  |
+| 4. Himalayan Expressway | ~25 km | 55 s | ~1:15 | Tunnels, Parwanoo gate  |
+| 5. Dharampur to Kasauli climb | ~12–14 km | 120 s | ~1:1 to 1:3 | Hairpins, toy train, valley views  |
+| 6. Arrival | ~1 km | 25 s | 1:1 | Sunset, settle, end |
+
+Total 390 s. About a third of the game time goes to the climb, where scale is nearly real. The sources describe the final stretch as roughly 12–14 km , so 120 seconds at an average of 6–7 km/min implies speeds well under highway speed, which suits hairpins.
+
+### 4.3 Making compression feel natural
+
+- **Warp is visible and pleasant:** a sky time-lapse, motion-blurred scenery, soft speed lines, and a small route tag ("Panipat · 312 km → 188 km") that counts down in *real* distance. Signs keep reading real numbers [see 3.4].
+- **No hard cuts.** The car keeps moving, and scale changes smoothly over a few seconds.
+- **Auto-cruise on the plains.** A cruise mode for the NH 44 act keeps the car in lane, leaving the player free to look around, change lanes and play the toll micro-game. This is the one place a cruise feature earns its place, and it was the right idea executed in the wrong priority order.
+- **Real control returns on the climb.** The player drives the hairpins.
+- **A skip option** for repeat runs, jumping to a chosen act. This honours the "time saving" idea without cheating the first run.
+- **Hard cap:** the run ends at the destination view by 6:30, regardless of how the player drives. If they dawdle, the warp accelerates a little in the plains, and if they're fast, the pace slows in the climb to keep the arc.
+
+### 4.4 Saving and resuming
+
+If "saving" means saving progress, a session of 6–7 minutes doesn't need complex saves, but it does need good resume behaviour.
+
+- **Checkpoints at each act boundary** (six in total), storing route progress `s`, time of day, car state, collected discoveries, and settings.
+- **Where to store:** browser storage such as IndexedDB or local storage for a web app. This is a standard approach (background knowledge). Keep the save small, a few hundred bytes of JSON.
+- **Version the save** so a new build doesn't break old saves, and ignore saves from incompatible versions.
+- **Resume prompt:** "Continue from the Ambala fork?" with a Start Over option.
+- **Trip album:** save photo-mode captures and the end postcard separately, so replays don't erase them.
+- **No cloud account required.** A local save is enough for a prototype.
+- **Autosave on tab hide,** so a closed tab doesn't lose progress.
+
+If instead you meant saving *time*, the warp, auto-cruise and skip options above are the time savers. I've covered both.
+
+***
+
+## 5. Visual repair plan and a gated prompt that can't be skimmed
+
+### 5.1 What to fix, in priority order
+
+1. **Freeze features.** Hide cruise control, radio, voice and snap behind a flag. Keep only a speedometer, a small route progress indicator and a photo button.
+2. **Free the screen.** Shrink the A-pillar and bonnet. Make the minimap a small corner chip, toggleable. Show the junction card only near junctions, and fix the overlapping text.
+3. **Sky, sun and fog.** A physical sky with the sun driven by route progress, from pre-dawn to sunset, height fog tinted by the sun, and exposure adaptation for tunnels. This is the biggest single improvement.
+4. **Real road geometry** from the OSM pipeline (Section 3), with correct lanes, median, ramps, bridges and tunnels.
+5. **Buildings and trees from data** with variety: OSM footprints near cities, several tree species with wind, pines on the climb.
+6. **Road surface and furniture:** PBR asphalt with wear, barriers, km stones, gantries, toll plazas in the right order .
+7. **Post-processing:** bloom, ambient occlusion, light vignette, tone mapping, per-act colour grading, and a quality selector.
+8. **Set pieces:** the Ambala fork, the tunnel exit, the toy train at Dharampur, the hairpins and the sunset arrival .
+9. **Feel:** chase camera, FOV, shake, suspension, layered audio.
+10. **Console errors:** fix the two errors and two warnings first.
+
+### 5.2 A gated prompt for AI Studio
+
+This version replaces the earlier master prompt. It adds the data pipeline, the Google-terms constraint, the 6–7 minute budget and saving.
+
+```
+CONTEXT
+This is the "NCR to Kasauli — 7-Min Highway Drive" project. It currently
+has box buildings, sphere trees, a flat road, a cluttered HUD and 2 console
+errors. The user is unhappy. Previous attempts built HUD gadgets instead of
+the world. Do NOT repeat that.
+
+HARD RULES
+1. VISUALS AND ROAD DATA ONLY. No new gameplay or HUD features (cruise,
+   radio, voice, snap) until I say so. Hide existing ones behind a flag.
+2. LEGAL: Do not extract, trace, scrape, cache or derive any road, building,
+   terrain, elevation or imagery data from Google Maps, Routes, Roads,
+   Elevation, Street View or Photorealistic 3D Tiles to build game geometry.
+   Google content may only be DISPLAYED (minimap, optional backdrop) with
+   attribution. Road geometry comes from OpenStreetMap data I supply as
+   route.json; terrain comes from an open elevation dataset I supply.
+3. Do not call live APIs at runtime for road geometry. Load static JSON.
+4. Target run time: 6.5 minutes (390 s). Implement a route-progress function
+   routeProgress(s) and a time-warp table. Signs read REAL remaining distance.
+5. Every parameter lives in config.ts. No magic numbers.
+6. After each phase: stop, output the report below, wait for CONTINUE <n>.
+7. Never claim something works without running it. List shortcuts honestly.
+
+PHASE 0 AUDIT: fix the 2 console errors; score sky, lighting, fog, road,
+buildings, trees, signs, screen clutter, performance, 0-5 with evidence.
+PHASE 1 DATA: define the route.json schema (carriageways, lanes, ramps,
+bridges, tunnels, tolls, signs, landmarks, elevation profile) and a loader
+with validation. Build a debug view that draws the centreline and lane counts.
+Use a small sample file I will replace. Tests: schema, length, heading.
+PHASE 2 ROAD: generate road mesh from route.json: lanes, median, shoulders,
+banking, bridges, tunnels, PBR asphalt with wear. Report fps.
+PHASE 3 SIGNS: generate gantries from route.json by carriageway heading with
+distances from routeProgress. Test 50 sample positions; no wrong or
+opposite-direction distances.
+PHASE 4 SKY AND LIGHT: physical sky, sun by route progress, height fog,
+auto-exposure with tunnel adaptation.
+PHASE 5 WORLD: buildings from footprints with height variety, 4+ tree
+variants with wind, roadside furniture, toll plazas in the real order.
+PHASE 6 POST: bloom, AO, vignette, tone mapping, per-act colour grade,
+quality selector with ms cost per effect.
+PHASE 7 TIME AND SAVE: time-warp with visible effect; auto-cruise on the
+plains only as a driving assist; act checkpoints; save/resume to IndexedDB
+with versioned JSON; autosave on tab hide; Continue / Start Over prompt.
+PHASE 8 SET PIECES: Ambala fork, tunnel exit, Dharampur toy train on a
+spline with audio, hairpin section, sunset arrival, photo mode.
+PHASE 9 HARDENING: 60 fps on Medium on a mid-range laptop; reduce-motion
+option; attribution for any Google content shown; final re-audit.
+
+REPORT TEMPLATE AFTER EACH PHASE
+1) Files changed 2) Evidence: fps, draw calls, triangles, test output
+3) Acceptance checklist PASS/FAIL 4) Defects and shortcuts 5) What I need
+from the user
+Begin with PHASE 0 only.
+```
+
+### 5.3 Acceptance checks
+
+| Phase | Pass condition |
+|---|---|
+| 1 | Debug view shows the route as a continuous line with lane counts; the loader rejects broken data |
+| 2 | Road follows the centreline; no gaps at joins; tunnels enclosed; fps reported |
+| 3 | 50 sampled sign positions all read correct real distance and face the right carriageway |
+| 4 | Sun colour and angle differ across acts; tunnel exit exposure changes |
+| 5 | At least four tree variants; no visible tiling in a 10-second clip |
+| 6 | Each effect toggles and its cost in ms is reported |
+| 7 | Run completes in 390 s ± 15 s at typical driving; save/resume restores position within 50 m |
+| 8 | Toy train visible and audible for at least 20 seconds, then enters a tunnel |
+| 9 | Final audit scores beat Phase 0 on every line |
+
+### 5.4 What I can't promise
+
+- A browser scene will not look like Street View. It will look like a stylised, well-lit version of the same road, which is the realistic goal.
+- I haven't verified your corridor's OSM tagging. Some stretches may have missing lane counts or ramp detail, and you will need to fill gaps by hand and check them by eye.
+- The precise Overpass tags and `ref` values on this route need checking against live data.
+- OSM licence conditions and the open elevation licence need reading before you publish.
+- The Google terms may change, and I'm summarising policy pages, not giving legal advice. [developers.google](https://developers.google.cn/maps/faq)
+- The route description sources are travel and taxi pages . Use them as guides and rely on map data for geometry.
+
+If you can run the Overpass query for one stretch (say Gurugram to Murthal) and paste the JSON size and a few sample ways, I can help you turn it into the `route.json` schema and write the exact Phase 1 prompt around it.

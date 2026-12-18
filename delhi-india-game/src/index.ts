@@ -1,0 +1,102 @@
+import * as THREE from 'three';
+import * as xb from 'xrblocks';
+import { DRIVE_PACING_CONFIG } from './config';
+import { DriveSimulation } from './game/DriveSimulation';
+
+// Early global listener for Google Maps Platform auth/quota errors (Case A Demo Key Defense)
+if (typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>).gm_authFailure = () => {
+    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  };
+  const origConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    origConsoleError.apply(console, args);
+    const msg = args.map((a) => String(a)).join(' ');
+    if (
+      msg.includes('OverQuotaMapError') ||
+      msg.includes('QuotaExceededError') ||
+      msg.includes('OVER_QUERY_LIMIT') ||
+      msg.includes('RESOURCE_EXHAUSTED')
+    ) {
+      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+    }
+  };
+}
+
+const isSoftwareGl = (() => {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return false;
+  }
+})();
+
+function startSoftwareGlPacedLoop(renderer: THREE.WebGLRenderer): void {
+  renderer.setAnimationLoop(null);
+  let lastTime = performance.now();
+
+  const afterDraw = (cb: () => void) => {
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    const sync = typeof gl.fenceSync === 'function'
+      ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      : null;
+    if (sync) {
+      gl.flush();
+      const poll = () => {
+        const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          window.setTimeout(poll, 5);
+        } else {
+          gl.deleteSync(sync);
+          window.setTimeout(cb, 80);
+        }
+      };
+      window.setTimeout(poll, 5);
+    } else {
+      window.setTimeout(cb, 80);
+    }
+  };
+
+  const tick = () => {
+    const now = performance.now();
+    const dtMs = Math.min(50, Math.max(8, now - lastTime));
+    lastTime = now;
+    xb.core.stepFrame(dtMs);
+    const frameCostMs = performance.now() - now;
+    const pauseMs = Math.min(450, Math.max(110, frameCostMs * 0.5));
+    afterDraw(() => {
+      window.setTimeout(tick, pauseMs);
+    });
+  };
+
+  window.setTimeout(tick, 60);
+}
+
+async function main() {
+  const options = new xb.Options();
+  options.enableVR();
+  options.enableSimulator = false;
+  options.xrButton.enabled = false;
+  options.reticles.enabled = false;
+  options.antialias = !isSoftwareGl;
+  options.camera.near = 0.25;
+  options.camera.far = isSoftwareGl ? 920 : 2600;
+  options.setAppTitle(`NCR to Kasauli — ${DRIVE_PACING_CONFIG.targetDurationShortLabel} Highway Drive`);
+
+  xb.add(new DriveSimulation(isSoftwareGl));
+  await xb.init(options);
+
+  if (isSoftwareGl && xb.core.renderer) {
+    startSoftwareGlPacedLoop(xb.core.renderer as THREE.WebGLRenderer);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  void main();
+});

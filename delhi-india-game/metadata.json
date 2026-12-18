@@ -1,0 +1,8 @@
+{
+  "name": "NCR to Kasauli — 7-Min Highway Drive",
+  "description": "Round-trip drive from White Building in Gurugram across Dwarka Expy, UER II, KMP, Trans-Haryana, Chandigarh Sector Grid, and Kumarhatti switchbacks to Tata Myst in Kasauli.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

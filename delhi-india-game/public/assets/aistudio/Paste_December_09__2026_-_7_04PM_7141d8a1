@@ -1,0 +1,1212 @@
+Paste December 08, 2026 - 9:25PM
+## Verdict
+
+Your screenshot shows a drive-themed dashboard laid over a generic city scene, and that explains most of what you're seeing. The scene has glass towers, a clean multi-lane road, a speed sign and a car hood. The screen is crowded with controls: Fast Travel, Cmd, Explore, Return, Auto, Night, Lab, Save, AI, Voice, Ambient, Sound and Pause. Around them sit a location card, a weather card, a junction minimap, a speedometer, a fuel dial and a radio panel.
+
+The simulator is investing in interface and features rather than in the physical world: terrain, road network, climate and light. The latest AI Studio reply also says the trip computer tracks distance remaining to Tata Myst in Kasauli. You told me NH-5 is the constant spine and that you don't need Tata Myst as a destination, so that is a hard-coded assumption working against you.
+
+Below I diagnose each failure, explain the underlying cause, and give a build order and tests so AI Studio can't skip steps.
+
+## What the screenshot shows versus what you want
+
+| Observed in the screenshot | Likely cause | What you want |
+|---|---|---|
+| Blocky glass towers with a uniform skyline | Repeated building prefabs, probably a random height box generator | Gurugram's mixed skyline: older low-rise, mid-rise, a few tall clusters, billboards, dust and haze |
+| 34°C, "Golden Haze", 2:30 PM, visibility 2.8 km | A weather label that is a text value, not a simulation | Temperature, haze and visibility that come from season, time and altitude |
+| About 12 clickable controls in the top band | Every feature got its own persistent button | A nearly empty screen while driving |
+| Junction minimap with "Cloverleaf · 364 m" | Interchanges treated as labelled objects | Real grade-separated geometry with ramps, merges and signage you drive through |
+| "Distance remaining to Tata Myst" | Hard-coded destination | NH-5 as the spine, with any stop chosen by the player |
+| Voice, Cmd, AI and Lab buttons | Feature accumulation | Quiet AI that appears only when you ask |
+
+One point to check: the screenshot shows 34°C in Gurugram on a December device date. I can't verify the simulator's calendar, so confirm whether it has a season setting. If it does, the weather card should follow it. If it doesn't, add one, because season drives almost everything below.
+
+The six causes behind the "not real" feeling are:
+
+1. The terrain is shaped by noise, not by geology and water.
+2. The road network is a set of paths, not a lane-level graph.
+3. Climate is a label, not a model.
+4. Psychology is displayed as text rather than built into pacing.
+5. The interface competes with the road for attention.
+6. The data and licensing approach may be wrong.
+
+## Why the hills look artificial
+
+### The signature of fake terrain
+
+Fake hills have a recognisable look:
+
+- Smooth, evenly rounded domes.
+- The same bump size everywhere.
+- Slopes at one consistent steepness.
+- No drainage lines, gullies or ridgelines.
+- Vegetation sprinkled uniformly like confetti.
+- No exposed rock, scree or landslip scars.
+- Roads that sit on the hill rather than being cut into it.
+
+Plain Perlin or simplex noise produces exactly this. It is statistically uniform: every region has the same roughness. Real mountains are not uniform. Ridges are sharp, valleys are smooth and branching, and slopes show different roughness depending on rock and water.
+
+### What actually builds real mountains
+
+The procedural-terrain literature describes a layered approach, and your simulator is probably missing most of the layers:
+
+- Ridged multifractal noise, which takes one minus the absolute value of noise so that creases become sharp ridges. [is.muni](https://is.muni.cz/el/fi/jaro2016/PA199/um/61855658/Lecture_7_-_Terrain_Generation.pdf)
+- Domain warping, which bends the noise coordinates so features meander instead of lining up.
+- Hydraulic erosion, which simulates rain, sediment and flow to carve valleys and branching drainage. [wiki.methodox](https://wiki.methodox.io/Libraries/Toolboxes/ProceduralTerrain/index.html)
+- Thermal erosion, or talus relaxation, which makes over-steep slopes shed material and form scree aprons. One implementation runs 35 to 50 relaxation iterations after hydraulic erosion. [dev](https://dev.to/l_vminhkhang_9dd96560/why-8-bit-heightmaps-fail-in-unreal-engine-57-and-how-i-built-gpu-hydraulic-erosion-in-16-bit-13fe)
+- Higher height precision. One developer reports that 8-bit heightmaps fail and moved to 16-bit. [dev](https://dev.to/l_vminhkhang_9dd96560/why-8-bit-heightmaps-fail-in-unreal-engine-57-and-how-i-built-gpu-hydraulic-erosion-in-16-bit-13fe)
+
+Erosion is the most important of these. It produces the branching, tributary-like structure that makes terrain look natural.  If your hills look worse than before, the simulator may have added smoothing or low-poly decimation to hit performance. That removes the sharp ridges first. [dl.acm](https://dl.acm.org/doi/10.1016/j.cag.2013.01.006)
+
+### The Shivalik character you should aim for
+
+The Gurugram-to-Kasauli drive crosses several landforms, and each looks different:
+
+- Flat Indo-Gangetic plain through Haryana: almost no relief, long horizons, field boundaries, canals, and tree lines as the main vertical features.
+- The Chandigarh and Zirakpur edge: the first low ridge appears on the horizon, pale and hazy.
+- Pinjore to Parwanoo: the Shivalik foothills. These are young, relatively soft hills, so expect exposed pale earth, dry stream beds (choes), gullied slopes, and cuttings with visible banding.
+- Kumarhatti to Kasauli: steeper, wetter, more forested terrain with deeper valleys.
+
+I haven't verified the geology from a source in this session, so treat the specifics as design direction to check against photographs, not as established fact. What matters is that each stretch needs its own terrain recipe, not one global noise setting.
+
+### Terrain recipe by segment
+
+| Segment | Base shape | Erosion style | Surface character |
+|---|---|---|---|
+| Plains | Near-flat, gentle regional slope | Minimal; drainage channels and canal banks | Field patches, dust, tree lines |
+| Chandigarh edge | Flat with a distant ridgeline | None needed locally | Planned greenery, wide verges |
+| Pinjore–Parwanoo foothills | Low ridged hills, many short spurs | Strong gullying, dry stream beds, thermal slumping | Exposed pale soil, scrub, cut slopes |
+| Kumarhatti–Dharampur | Steeper ridges and spurs | Deep V-valleys, scree below cuttings | Forest, damp rock, retaining walls |
+| Kasauli ridge | Broad ridge with side valleys | Moderate | Pine canopy, terraced settlement |
+
+### Terrain generation pipeline
+
+Ask AI Studio to implement the terrain as a pipeline with named, testable stages, not one function:
+
+1. Load a coarse real height grid for the corridor.
+2. Upsample it with a bicubic filter to the working resolution.
+3. Add ridged multifractal detail, weighted by a per-zone roughness map.
+4. Apply domain warping so ridges meander.
+5. Run hydraulic erosion with zone-specific rain rate, sediment capacity and evaporation. [wiki.methodox](https://wiki.methodox.io/Libraries/Toolboxes/ProceduralTerrain/index.html)
+6. Run thermal erosion until slopes sit near a rock-type-dependent angle of repose.
+7. Derive flow accumulation and mark stream lines.
+8. Derive slope, aspect and curvature maps for texturing and vegetation.
+9. Carve the road corridor, then run a short local erosion pass around the cuttings.
+10. Bake normal maps and a splat map.
+
+Do the heavy work (stages 3–8) offline in a build script, for example in Python with NumPy or Numba, and ship the baked heightmap and masks to the browser. A browser app shouldn't run 450,000-droplet erosion on every page load. One published pipeline vectorises that many droplets on a GPU, which shows the scale involved. [dev](https://dev.to/l_vminhkhang_9dd96560/why-8-bit-heightmaps-fail-in-unreal-engine-57-and-how-i-built-gpu-hydraulic-erosion-in-16-bit-13fe)
+
+### Texturing and rendering
+
+Even good geometry looks fake with flat texturing. Use slope-based splatting with:
+
+- Grass or scrub on gentle slopes.
+- Exposed soil or rock on slopes above a threshold.
+- Scree at the base of steep faces.
+- Darker, damper ground along flow lines.
+- Moss and leaf litter under forest canopy.
+- Fresh pale soil in cut slopes, which weathers and darkens with distance from the road.
+
+Add triplanar mapping so steep faces don't stretch, detail normal maps at two scales, and ambient occlusion in gullies. Distant hills need aerial perspective: colour shifts toward a pale blue-grey with distance, and each ridge layer lightens. Layered ridge silhouettes do more to say "mountains" than any texture.
+
+### Roads that are cut into hills
+
+The road should be the first thing the terrain adapts to. A hill road has a cut on the uphill side, where the slope is vertical or steep and often protected by mesh, shotcrete or stone. On the downhill side it has fill, an embankment or a retaining wall. It also has a drainage ditch, parapet or crash barrier, and some reflective markers. If your hills show none of these, the road is floating on terrain and the illusion breaks.
+
+## Interchanges and a road network that responds to you
+
+### Why "take left, go left" feels wrong
+
+Your description of the current behaviour is that turning left sends you left and turning right sends you right, and nothing else. That is a decision tree, not a road network. Real driving involves:
+
+- Lanes. You choose a lane, change lanes, and miss exits.
+- Merge and diverge geometry, with acceleration and deceleration lanes.
+- Consequences. A missed exit means driving to the next one, taking a U-turn facility or a service road.
+- Signage that gives advance warning at set distances.
+- Traffic that behaves differently at ramps than on straight sections.
+- Several valid routes to the same place, so you really can choose.
+
+A map labelled "Cloverleaf" doesn't give you any of that.
+
+### The real interchange types
+
+Indian guidance describes the common interchange configurations as trumpet, diamond, cloverleaf, rotary and directional.  An expressway is expected to have only grade-separated intersections, and entry and exit happen only through those interchanges.  The guidance also describes a diamond as a basic four-ramp interchange between an expressway and a surface road, and a trumpet as a three-leg interchange.  A cloverleaf has a loop ramp for right turns and an outer connection for left turns in each quadrant. [law.resource](https://law.resource.org/pub/in/bis/irc/irc.gov.in.092.2017.pdf)
+
+Because India drives on the left, the turning logic mirrors what Americans know. Left turns are the easy ones, and right turns are the ones that need a loop or a flyover. The simulator must apply that mirrored geometry, not a flipped copy of a US interchange picture. If your cloverleaf puts the loops on the wrong side for left-hand traffic, it will look wrong to anyone who has driven it.
+
+### Lane-level road graph
+
+Replace "route as one spline" with a graph:
+
+- Nodes are lane endpoints and junction points.
+- Edges are lane centrelines, each with speed limit, width and surface.
+- Edge types include through lane, acceleration lane, deceleration lane, ramp, loop, merge taper, service road and slip road.
+- Each edge knows its successors, and lane changes are allowed only where the marking permits.
+- Traffic agents follow edges using simple car-following rules.
+
+You drive freely over this graph. Navigation is an overlay that scores which edge sequence leads where. Roads like the KMP, NH-48 and NH-5 are the primary edges. The simulator should expose a limited set of real exits and interchanges, not a free-for-all.
+
+### Interchange design checklist
+
+For each interchange, require AI Studio to build:
+
+1. The mainline, with the correct number of lanes per direction.
+2. A deceleration lane before the exit gore, with taper length scaled to speed.
+3. A gore area with a painted wedge and an impact attenuator or barrier.
+4. A ramp with its own curvature, speed advisory and banking.
+5. A merge or a stop-and-give-way at the surface road end.
+6. An overpass or underpass with the correct clearance.
+7. Advance signs at set distances, at the exit gore, and at the ramp end.
+8. A recovery option for missed exits, such as the next interchange or a service road.
+9. Traffic that slows on the ramp and merges on the entry.
+
+### Choice without hand-holding
+
+You said that if you need help, you should be able to ask the AI to guide you. That points to a navigation model with three levels:
+
+- Free driving. No guidance. The world is consistent, and signs are readable.
+- Quiet guidance. You ask, and a short spoken or text instruction gives the next decision only.
+- Reroute. If you miss an exit, the guide offers the next sensible option, instead of snapping you back.
+
+The default is free driving. The AI exists to answer "which way to Kasauli from here?" and then stay quiet.
+
+### Route truth
+
+The current build reportedly measures progress to a named property in Kasauli. Make the destination selectable, and treat NH-5 as the fixed trunk. Measure progress along the road graph, not as a straight line. For the corridor itself, I'd confirm the exact road sequence against a current map before hard-coding it, because Haryana and Himachal highway alignments and numbering have changed over time, and I haven't re-verified them today.
+
+## Microclimate that you feel but don't read
+
+### Why a weather label isn't climate
+
+The weather card says "34°C · Golden Haze · Vis 2.8 km". It is a single number set. Real climate in this corridor changes continuously with altitude, aspect, vegetation, time of day and season. The sky, fog, light colour, road wetness, plant state, sound and traffic should all derive from one climate model.
+
+### The core model
+
+Use a small physical model, not a table of presets.
+
+Temperature falls with altitude along the environmental lapse rate:
+
+\[
+T(h) = T_0 - \Gamma\,(h - h_0)
+\]
+
+A typical average lapse rate is about 6.5 °C per kilometre.  describes Kasauli winter daytime highs of 12 to 15 °C and nights of 5 to 7 °C, but that is a resort blog, so treat it as a rough local anchor and not as authoritative data. Your own screenshot shows the start elevation as 225 m. If Kasauli sits at roughly 1,800 m, the altitude difference is about 1,600 m, which gives a drop of around 10 °C from lapse rate alone before aspect and season effects. Check the destination elevation against a reliable source. [kasauliwindsorresort](https://kasauliwindsorresort.com/blogs/blogs/kasauli-weather-month-by-month-guide-for-2026-visitors)
+
+Then layer these on top:
+
+- Aspect: south-facing slopes are warmer and drier, north-facing slopes cooler, wetter and more forested.
+- Valley cold-air pooling: on calm, clear nights cold air drains into valley floors. Mist forms in the low spots first.
+- Dew point and relative humidity: fog forms when air temperature approaches the dew point. Compute relative humidity from temperature and a humidity field and let fog density follow it.
+- Canopy effect: forests are cooler in the day, retain moisture and darken the light.
+- Time of day: dawn mist burns off as the sun rises. Late afternoon cloud builds on ridges.
+- Season: winter fog and smog haze in the plains, monsoon cloud and heavy rain in the hills, clear post-monsoon visibility, hot dry pre-monsoon dust.
+
+### What the player experiences
+
+The point is that nothing needs to be announced. A good climate model produces effects like these:
+
+- On the plains, the sun is a pale disc through haze and distant objects wash out early.
+- As you climb, the haze thins and the light turns harder and bluer.
+- Entering a shaded north-facing stretch, the road is darker and damp, the air in the audio is quieter, and the windscreen picks up a few droplets.
+- Crossing a ridge, wind noise rises and mist can sweep across.
+- Descending into a valley at dawn, you drive into a mist bank and visibility drops.
+- At the Kasauli ridge, clouds sit below you in the valley when conditions allow.
+
+### Implementation sketch
+
+Run a coarse 2D grid over the corridor, updated slowly:
+
+1. Precompute elevation, slope, aspect and canopy fraction.
+2. Each frame, from time of day and season, derive a base temperature and a humidity.
+3. Apply the lapse rate, aspect offset and canopy offset.
+4. Compute dew point and the fog potential from temperature minus dew point.
+5. Add a valley-pooling term, driven by how low the point sits relative to its surroundings at night and dawn.
+6. Feed the result to the renderer: fog density and colour, sun colour, sky colour, exposure, wetness, wind strength, particle density.
+7. Feed the result to the audio engine: wind, insects, birdsong, rain, traffic muffling.
+8. Feed the result to the vehicle model: tyre grip on wet surfaces, windscreen state, engine cooling.
+
+Keep it deterministic from a seed, so a saved game reproduces the same weather and the same fog banks.
+
+### Season handling
+
+Add a season control that sets the base climate. A 34°C afternoon in the screenshot suggests a warm-season default. If it isn't deliberate, make the default follow the player's real date, and let the player override it. Each season changes plants too: crop colour in the fields, leaf state on broadleaf trees, grass colour on the slopes, and flowering at certain altitudes.
+
+## Psychology that works without being displayed
+
+### What went wrong
+
+You told me you do not want the simulator to show psychology to you. I agree. A game that tells you "you seem overwhelmed" is intrusive, and it breaks immersion. In the previous round I proposed emotional-state adaptation as a visible prompt-based feature in the simulator. That was the wrong shape for this product. The psychology belongs in the design of pacing, space, sound and choice. It should never appear as copy.
+
+### The principle
+
+Never read the player. Design the experience so the right feeling arises from the world.
+
+### Pacing as the main tool
+
+A good drive has rhythm. Build the route as a sequence of intensities:
+
+| Stretch | Intensity | Purpose |
+|---|---|---|
+| Gurugram start | Medium–high: dense traffic, noise, heat | Establish the starting pressure |
+| KMP and NH-48 | Low–medium: long, fast, open | Release; settling in |
+| Plains | Low: long horizons, flat light | Contemplation and fatigue |
+| Chandigarh | Medium: orderly, calm, tree-lined | A pleasant pause |
+| Foothills | Medium–high: curves begin | Engagement rises |
+| Kumarhatti switchbacks | High but readable | Focused challenge |
+| Kasauli ridge | Low: arrival, quiet | Payoff |
+
+This arc of pressure, release, build and payoff does the emotional work. No dialogue is needed.
+
+### Quiet adaptation
+
+Some adaptation is useful as long as the player never sees it:
+
+- If the player brakes hard and often on a hill section, lower local traffic density slightly.
+- If they drive smoothly and fast, add a little more challenge, such as a slow truck on a bend.
+- If they stop, let the scene settle. Idle wind, birds and light movement reward stopping.
+- If they have been driving a long time without a break, make rest-stop affordances more visible, such as a lit dhaba or a viewpoint.
+
+All of this should happen through the world, not through messages. A viewpoint appearing is not a notification.
+
+### Attention and load
+
+Attention is limited. The interface must not compete with the road. The current screenshot has about twenty things competing for it. The screen should carry only speed and a very small amount of context while moving. Everything else should be reachable by one key and should hide itself.
+
+### Presence
+
+Presence comes from consistency and responsiveness:
+
+- The car responds to the road. Steep sections need lower gears, and the engine note changes.
+- The world responds to the car. Dust rises on dry shoulders, spray rises on wet roads, and gravel rattles.
+- The environment has small unscripted events, such as a bus pulling out, a cow near a village edge, or a stalled truck. Keep them rare and plausible.
+- Sound does a lot of the work. Wind, tyres, insects and distant horns all place you.
+
+### Choice and agency
+
+Autonomy matters. You said "take left you go left" isn't flexible. Flexibility is part of the psychology: when a world offers real alternatives, such as another exit, a service road or a stop, the player feels in control. Free driving with an optional guide supports that.
+
+## Interface, data and build order
+
+### Strip the HUD
+
+The proposed HUD has three states, and nothing else should be on screen unless asked for:
+
+1. Driving. Speed, gear and a thin line of next-destination distance. Everything fades after a few seconds of no change.
+2. Pause or planning. Map, route options, save, teleport, settings.
+3. Photo or cinematic. Nothing at all.
+
+Move all the top-band buttons into a single menu key or a radial menu. Give each feature a keyboard shortcut and a command palette entry. Keep the junction minimap hidden unless an interchange is within a set distance, and make it small and translucent.
+
+### A correction on data and licensing
+
+In my earlier messages I suggested building the terrain from Google's Elevation API. The Google Maps Platform terms list as examples of prohibited use building terrain models from Elevation API values, and also tracing or digitising roadways, and using Maps content to train or fine-tune AI models.  The terms also say not to pre-fetch, index, store or redistribute Maps content, or bulk download elevation values or directions. 
+
+That means the pipeline I described, which fetches elevation samples, bakes them into a terrain, and caches them, is risky if used for a shipped game. I should have flagged this earlier. A safer approach:
+
+- Use Google for what its terms support, such as showing a live map or computing a route, and don't bake its output into your world.
+- Build terrain from openly licensed elevation datasets. Check each dataset's licence and attribution requirements before using it. I haven't verified specific datasets in this session.
+- Build the road network from openly licensed map data, again after checking the licence, and hand-correct it. Don't trace Google's road imagery.
+- If you must use Google data, read the current service-specific terms and talk to someone who can assess your use.
+
+I'm not a lawyer, so treat this as a risk flag, not legal advice. It also affects a design choice: if your terrain came from cached Google elevation, the persistence layer may be breaching the terms, in addition to producing poor hills.
+
+### Build order
+
+Tell AI Studio to work in this order and to stop and show proof at each step:
+
+1. Replace the destination logic. NH-5 is the spine, and the destination is selectable.
+2. Rebuild terrain with ridged noise, domain warping, hydraulic and thermal erosion, baked offline.
+3. Build the road graph with lanes, ramps and merges.
+4. Build one real interchange, test it, then repeat for others.
+5. Carve the road into the terrain with cuts, fills and walls.
+6. Add the climate model and connect it to light, fog, sound and wetness.
+7. Rebuild the HUD to three states.
+8. Add the quiet pacing and adaptation rules.
+9. Re-check data licensing and persistence.
+
+### Acceptance tests
+
+Give AI Studio these tests and ask it to report pass or fail with screenshots:
+
+- Fly a camera over each terrain segment. Ridges and gullies should differ between the plains, the foothills and the Kasauli ridge.
+- Drive the same stretch at 06:30, 12:00, 17:30 and 21:00. Light, fog and temperature should visibly differ.
+- Drive from Gurugram to the first foothill. The temperature, haze and light should shift gradually, with no visible jumps.
+- Take an exit, then deliberately miss the next one. The world should offer a coherent recovery.
+- Take a ramp onto a mainline at speed. There should be an acceleration lane and a merge, and traffic should react.
+- Look at a cut slope from the road. It should show a cut face, a drain and a barrier.
+- Count on-screen elements while driving. Anything beyond speed, gear and one context line should auto-hide.
+- Save, close the tab, reopen and load. Position, time, weather and fog should match.
+- Turn off the network. Driving, saving and local climate should all still work.
+
+## A prompt you can paste into AI Studio
+
+```text
+Rework the NCR-to-Kasauli driving simulator. The current build looks
+artificial: hills are smooth domes, interchanges are labelled objects with
+no real geometry, weather is a text label, the HUD covers the road, and the
+trip computer targets a single hard-coded property. Fix these in order and
+show screenshot evidence for each step before continuing.
+
+1. DESTINATION AND ROUTE
+Remove the hard-coded destination. Treat the NH-5 corridor as the trunk
+route, let the player choose any stop, and measure progress along the road
+graph, not straight-line distance. Do not add Tata Myst as a required target.
+
+2. TERRAIN
+Generate terrain offline in a build script and ship baked heightmaps and
+masks. Pipeline: coarse real elevation grid, bicubic upsample, ridged
+multifractal detail weighted by a per-zone roughness map, domain warping,
+hydraulic erosion, thermal erosion, flow accumulation, slope/aspect/curvature
+maps, then splat and normal maps. Use different recipes for plains,
+Chandigarh edge, Shivalik foothills, Kumarhatti-Dharampur, and the Kasauli
+ridge. Foothills need gullies, dry stream beds, pale exposed soil and
+scree. Do not use plain Perlin noise as the only shape source. Use only
+openly licensed elevation data and do not bake Google Maps content.
+
+3. ROAD NETWORK
+Replace the single path with a lane-level graph: through lanes,
+acceleration and deceleration lanes, ramps, loops, merge tapers, service
+roads and slip roads. India drives on the left, so mirror interchange
+geometry accordingly. Build diamond, trumpet, cloverleaf and rotary
+variants with gore areas, advance signage and recovery options after a
+missed exit. The player may drive freely. Navigation is an optional
+overlay, spoken or shown only when asked.
+
+4. ROAD IN TERRAIN
+Carve the road into the hillside with uphill cuts, downhill fill or
+retaining walls, drains, parapets, crash barriers, reflective markers and
+gradient signs. Weather the fresh cut soil over distance.
+
+5. MICROCLIMATE
+Implement a slow-updating climate grid. Temperature uses a lapse rate with
+aspect and canopy offsets. Compute dew point and fog potential, add valley
+cold-air pooling at night and dawn, and let season set the base state.
+Drive sky colour, sun colour, fog, exposure, road wetness, wind, audio and
+tyre grip from this model. Add a season selector defaulting to the real
+date. Make everything deterministic from a saved seed.
+
+6. HUD
+Three states only: Driving (speed, gear, one fading context line),
+Planning (map, route, save, teleport, settings), Photo (nothing). Move all
+buttons into a command palette and one radial menu. Show the junction
+minimap only near an interchange.
+
+7. PSYCHOLOGY
+Never display emotion or mental-state text. Create the experience through
+route pacing, sound, space, light and optional choices. Quiet adaptation
+may change traffic density and event rarity, never with messages.
+
+8. PERSISTENCE
+Autosave locally every 10 seconds and to cloud storage every 30 seconds.
+Save position, vehicle, time, season, weather seed, route progress and
+discoveries. Restore exactly on reload. Provide teleport to checkpoints.
+
+Report acceptance tests with screenshots: terrain differs by segment;
+light and fog differ across four times of day; a missed exit has a
+recovery; ramps have merge lanes; cuts show drains and barriers; the HUD
+shows at most three elements while driving; save and restore match.
+```
+
+If the climate and interchange work lands well, the next piece to check is how traffic agents behave on ramps, since that is where simulators most often feel fake.
+Skip to main content
+NCR to Kasauli — 7-Min Highway Drive
+
+Gemini
+Gemini 4 Hydrogen
+Ran for 12m 13s
+
+Action history
+Here are key actions taken for the app:
+
+Built
+Used browser, took 6 screenshots
+
+
+
+
++2
+The cockpit gear indicator now dynamically shifts color, glow, and mode (P, R, D, D+, L, B) based on your speed and road gradient, and the cockpit trip computer includes a live progress bar tracking the percentage of distance remaining to Tata Myst in Kasauli. Teleportation has been fixed across multi-word commands, landmark matching, and explore mode, with a new searchable Fast Travel map ([Y]) covering landmarks and saved pins. You can also jump to any destination directly through the AI Co-Pilot drawer or voice commands, with instant local fast-travel support even if the Gemini service is offline.
+Integrate a system that shows warnings in the 'next-turn-banner' when approaching known highway speed camera zones along the Delhi-Katra NE-5 or NH-5 corridor. Create a new modal that provides a full, scrollable list of the route's major junctions, highway changes, and towns passed, based on the journey from Gurugram to Kasauli. ## Rewritten realism prompt
+The previous prompt improved atmosphere but did not sufficiently constrain microclimates, psychological adaptation, distant-hill rendering, Chandigarh’s real spatial logic, collision geometry, and what-if experiments. It also allowed contradictions such as a car passing through walls or fitting beneath an interchange with insufficient clearance.
+The rewritten prompt below makes those failures impossible by treating the world as a physically consistent simulation, not a collection of attractive scenes.
+Text
+Create a hyper-realistic, geographically grounded, physically consistent
+3D driving simulator for the route from Gurugram, Haryana, to Kasauli,
+Himachal Pradesh, India.
+
+The world must follow the real corridor:
+Gurugram urban arterials, KMP Expressway, NH-48 plains corridor,
+Zirakpur and Chandigarh approach, Pinjore, Parwanoo, NH-5 mountain corridor,
+Kumarhatti switchbacks, Dharampur, and the final Kasauli ridge.
+
+Do not generate a fictional road.
+Do not route the player through unrelated destinations such as Tata Myst.
+Treat NH-5 as the principal mountain-road spine toward Kasauli.
+
+Use real route geometry from the Google Routes API and real elevation samples
+from the Google Elevation API. Decode the route polyline, resample it every
+20–25 meters, and fetch elevation at each sample. Build the road as a 3D
+Catmull-Rom spline mesh, not a flat texture.
+
+For every route segment, calculate:
+- Horizontal distance using Haversine
+- High-precision geodesic distance using Vincenty or an equivalent method
+- 3D road-surface distance including elevation
+- Gradient percentage
+- Curvature radius
+- Banking angle
+- Road width
+- Surface type
+- Terrain zone
+- Microclimate zone
+- Visibility distance
+- Safe driving speed
+
+The road must never float above terrain, sink into terrain,
+cut through buildings, intersect walls, pass through vehicles,
+or enter an interchange with insufficient vertical clearance.
+
+Before rendering any road, bridge, flyover, underpass, tunnel,
+retaining wall, barrier, building, tree, sign, or vehicle,
+run a collision and clearance validation system.
+
+Every vehicle must have an accurate bounding box:
+length, width, height, wheelbase, track width, ground clearance,
+mirror width, roof height, and turning radius.
+
+Every structure must have an accurate collision mesh:
+walls, medians, guardrails, crash barriers, retaining walls,
+bridge decks, flyovers, underpasses, toll booths, service roads,
+street furniture, trees, poles, signage, and buildings.
+
+The car must never pass through:
+- Walls
+- Barriers
+- Guardrails
+- Trees
+- Buildings
+- Retaining walls
+- Bridge supports
+- Toll booths
+- Other vehicles
+- Roadside objects
+- Terrain
+
+Every flyover, underpass, bridge, and interchange must have realistic
+vertical clearance. If the clearance is less than the vehicle height,
+the vehicle must not pass beneath it. Instead, use a valid alternative route,
+a realistic detour, or a correctly modeled higher-clearance structure.
+
+Do not create impossible geometry such as:
+- A car passing through a wall
+- A car clipping through a barrier
+- A car driving through a tree
+- A car entering an underpass with insufficient height
+- A road floating above a valley
+- A road cutting through a hillside without a cut slope
+- A bridge with no support structure
+- A flyover with no realistic ramp geometry
+- A road that changes width abruptly
+- A curve with an impossible radius for its speed
+
+The terrain must be constrained by real elevation data.
+Use Perlin or simplex noise only for local detail:
+small undulations, rocky patches, soil variation, forest-floor unevenness,
+and roadside embankments. Noise must never override real elevation,
+create impossible mountains, or contradict the route profile.
+
+Create believable microclimates along the route.
+Do not treat weather as one uniform background effect.
+
+Define microclimate zones based on:
+- Altitude
+- Valley depth
+- Slope orientation
+- Forest canopy
+- Moisture
+- Wind exposure
+- Urban heat
+- Time of day
+- Season
+- Distance from water bodies
+- Road cuttings and embankments
+
+Near Gurugram, create a hot, dry, dusty urban microclimate:
+warm haze, heat shimmer, hard sunlight, dusty road edges,
+sparse ornamental trees, and high ambient traffic noise.
+
+On the KMP Expressway, create an open, windy, engineered corridor:
+long sightlines, reflective road markings, clean concrete barriers,
+median planting, distant urban haze, and a sense of speed.
+
+In the plains, create a warm agricultural microclimate:
+golden fields, roadside trees, dust, insects, distant villages,
+long straight roads, and soft evening light.
+
+Near Pinjore and Parwanoo, create a transitional foothill microclimate:
+rising humidity, increasing vegetation, rocky slopes,
+narrowing road geometry, more curves, and cooler air.
+
+Near Kumarhatti, create a moist mountain-forest microclimate:
+dense pine forest, ferns, moss, wet leaves, dew, shaded forest floor,
+cool air, valley mist, layered ridges, and low visibility in shaded bends.
+
+Near Kasauli, create a high-ridge microclimate:
+crisp air, pine canopy, colonial-era greenery, quiet settlements,
+cloud inversions below the road, wind exposure,
+and dramatic views across distant hill ranges.
+
+Mist must behave physically.
+It should gather in valleys, thicken in shaded forest bends,
+thin in sunlight, drift across ridgelines,
+and become denser after rain or at dawn.
+Dew must appear on leaves, guardrails, road edges,
+and vehicle glass in humid mountain zones.
+
+Render distant hills with atmospheric perspective.
+Far ridgelines must become progressively lighter, bluer,
+less saturated, and less detailed with distance.
+Use layered mountain silhouettes, aerial haze,
+cloud shadows, and depth-based fog.
+Do not render distant hills as flat cardboard cutouts.
+They must have believable ridge lines, valleys, forest texture,
+and atmospheric depth.
+
+Create a dynamic lighting and atmosphere system.
+At dawn, use cool blue-gray light, long shadows,
+low valley mist, and soft haze near Gurugram.
+At noon, use harsh sunlight, strong shadows, dust,
+and high contrast.
+At sunset, use warm amber light, long shadows,
+golden fields, and dramatic mountain silhouettes.
+At night, use headlights, reflective signage,
+darker forest, and limited visibility.
+In rain, create wet asphalt reflections, tire spray,
+reduced grip, wipers, and darker road edges.
+In fog, reduce distant detail, soften edges,
+add volumetric light, and create visible light shafts
+through pine trees.
+
+Vegetation must change gradually with altitude, moisture,
+slope, sunlight, and distance from the road.
+Use instanced vegetation for performance.
+Near Gurugram, use sparse ornamental trees and urban planting.
+On the KMP, use median planting and roadside trees.
+In the plains, use agricultural fields and scattered trees.
+In the foothills, use scrub, rocky slopes, and broadleaf trees.
+Near Kumarhatti, use dense pine forest, ferns, moss,
+wet leaves, and shaded ground.
+Near Kasauli, use pine canopy, colonial-era greenery,
+and quiet ridge vegetation.
+
+No tree may intersect the drivable road.
+Distant trees must use simplified geometry or billboards.
+Near trees must use higher-detail geometry and wind animation.
+Trees must lean naturally with wind and terrain exposure.
+
+The Chandigarh section must preserve its planned-sector identity.
+Use a rectangular sector-grid structure with sector modules
+approximately 800 by 1,200 meters.
+Add major V-roads, Madhya Marg, Uttar Marg,
+green buffers, tree-lined roads, sector numbering,
+Sector 17 commercial density, and the Capitol Complex
+as a distinct civic zone.
+
+Do not make the grid mechanically perfect.
+Add medians, service lanes, roundabouts, pedestrian crossings,
+building setbacks, trees, cycle lanes, and organic surface variation.
+The underlying structure must be recognizable,
+but the surface detail must feel lived-in and realistic.
+
+Create a minimal, non-blocking HUD.
+Never place HUD boxes in the center of the screen.
+Use thin, translucent, bottom-aligned panels.
+Show distance to the next meaningful destination:
+Kumarhatti, Kasauli, next viewpoint, next fuel station,
+next dhaba, and next major turn.
+Do not show only distance from the starting point.
+Navigation prompts should appear only near decision points
+and fade after the maneuver.
+
+Add a cinematic mode with almost no HUD.
+Add a driving mode with essential information only.
+Add a planning mode with route, elevation profile,
+waypoints, and AI companion.
+
+Implement a persistent save system.
+Autosave the exact player position, vehicle state, time of day,
+weather, route progress, discovered landmarks, photos,
+journal entries, and route choice every 10 seconds locally
+and every 30 seconds to Firestore.
+Create checkpoint saves at major waypoints.
+On reload, restore the exact same state.
+If cloud save fails, retain local save.
+If local save fails, show a recovery screen.
+Never silently lose progress.
+
+Add a Journey Map with teleport to:
+last checkpoint, discovered waypoints, saved photo locations,
+manually placed markers, route start, and destination if discovered.
+Do not force the player to replay the entire route after a lost session.
+
+Add a What-If Experiment Lab.
+The player must be able to test scenarios without permanently
+changing the main journey.
+
+Experiments must include:
+- Heavy rain near Kumarhatti
+- Dense fog before sunrise
+- Night driving through the mountains
+- A traffic jam near Zirakpur
+- A road closure on the Kumarhatti approach
+- An electric-vehicle range simulation
+- A fuel-vehicle range simulation
+- A scenic-route alternative
+- A fastest-route alternative
+- A low-traffic early-morning departure
+- A sunset arrival at Kasauli
+- A winter cold-weather scenario
+- A landslide or construction delay
+- A “what if I took the KMP route instead” comparison
+- A “what if I stopped at every viewpoint” journey
+
+Each experiment must show:
+- Changed route
+- Changed elevation profile
+- Changed travel time
+- Changed weather
+- Changed visibility
+- Changed vehicle energy use
+- Changed emotional atmosphere
+- Changed landmark availability
+- A clear before-and-after comparison
+
+Experiments must be reversible.
+The player must be able to return to the original journey
+without losing progress.
+
+Add a psychology-aware adaptive system.
+Do not diagnose the player.
+Do not label the player.
+Do not use invasive surveillance.
+Do not manipulate the player with streaks or guilt.
+
+Infer only broad, voluntary states:
+- Overwhelmed
+- Overconfident
+- Calm
+- Anxious
+- Bored
+- Foggy
+- Frustrated
+- Curious
+- Immersed
+
+If the player seems overwhelmed:
+- Reduce HUD information
+- Offer a rest stop
+- Reduce traffic density
+- Offer a simpler route
+- Avoid time pressure
+- Offer a scenic detour
+
+If the player seems overconfident:
+- Offer a challenging mountain section
+- Introduce wet roads
+- Add a hairpin
+- Offer a driving-skills challenge
+
+If the player seems calm:
+- Offer a viewpoint
+- Offer a photo opportunity
+- Offer a longer scenic route
+- Offer a deeper AI explanation
+
+If the player seems foggy:
+- Reduce visual complexity
+- Offer a break
+- Offer a simpler route
+- Avoid difficult traffic
+- Save progress automatically
+
+If the player seems frustrated:
+- Offer a recovery checkpoint
+- Offer an easier route
+- Offer a clear explanation
+- Avoid punishment
+- Preserve progress
+
+The AI companion must be contextual and optional.
+It should answer questions such as:
+- “What am I looking at right now?”
+- “Why does the road climb so sharply here?”
+- “What is the history of Chandigarh’s sector plan?”
+- “What should I see before Kasauli?”
+- “Is this a good place to stop for sunset?”
+- “What if I took the KMP route instead?”
+- “Create a cinematic caption for this photo.”
+- “Explain the elevation change in simple terms.”
+
+The companion must have access only to approved context:
+current location, route, elevation, time, weather,
+selected waypoint, and saved journal entries.
+
+The final visual standard:
+photorealistic, cinematic, atmospheric, geographically grounded,
+physically consistent, regionally specific, emotionally immersive,
+and technically stable.
+
+Avoid:
+- Generic “Indian road” stereotypes
+- Unrealistic gradients
+- Floating roads
+- Generic trees
+- Repetitive buildings
+- Impossible terrain
+- Cars passing through walls
+- Cars clipping through barriers
+- Cars entering low-clearance underpasses
+- Center-screen HUD clutter
+- Generic Chandigarh layouts
+- Fake mountain silhouettes
+- Static weather
+- Meaningless collectibles
+- Manipulative streak mechanics
+
+The world should feel like a real journey from the hot, dense plains
+of Gurugram to the cool, misty pine ridges above Kasauli.
+What this prompt fixes
+Problem	Fix
+Generic microclimates	Defines altitude, valley, forest, moisture, wind, and urban-heat zones
+Flat distant hills	Requires atmospheric perspective, layered ridgelines, and depth-based haze
+Missing psychology	Adds non-invasive emotional-state adaptation
+Manipulative motivation	Removes streak guilt and surveillance
+Generic Chandigarh	Requires sector-grid structure, V-roads, green buffers, and Sector 17
+Cars passing through walls	Requires collision meshes and validation
+Impossible interchange clearance	Requires vehicle-height checks and alternative routing
+Floating roads	Requires terrain deformation around road spline
+HUD blocking view	Requires bottom-aligned, translucent, contextual HUD
+Lost progress	Requires local autosave, cloud save, checkpoints, and recovery
+No teleport	Requires Journey Map and waypoint teleport
+Weak what-if mode	Requires reversible scenario experiments
+Generic AI companion	Requires route-aware, privacy-limited context
+Why this version is stronger
+This prompt forces AI Studio to build a simulation system, not merely generate scenery.
+It separates:
+Geographic truth: Real route, elevation, and landmarks.
+Physical truth: Collision, clearance, gradient, curvature, and vehicle dimensions.
+Atmospheric truth: Microclimates, mist, dew, wind, and distant-hill depth.
+Psychological truth: Emotional adaptation without surveillance.
+Persistence truth: Saves, checkpoints, recovery, and teleport.
+Interactive truth: What-if experiments that are reversible and meaningful.
+The most important addition is the collision and clearance validation system. Without it, AI Studio may produce a visually impressive world that is physically incoherent: a car passing through a wall, clipping through a barrier, or entering an underpass with less clearance than the vehicle’s height.
+The second most important addition is the microclimate system. Mist should not be a global fog filter. It should gather in valleys, thicken in shaded forest bends, thin in sunlight, drift across ridgelines, and become denser after rain or at dawn.
+The third most important addition is the psychology-aware adaptive system. It should not diagnose the player or manipulate them. It should recognize broad states—overwhelmed, overconfident, calm, foggy, frustrated—and offer useful choices without punishment.
+The result should feel like a real journey: physically coherent, emotionally responsive, geographically grounded, and visually immersive enough that the player forgets they are looking at a simulation.
+Paste December 08, 2026 - 9:25PM
+Gemini 4 Hydrogen
+Ran for 5m 28s
+
+Action history
+Here are key actions taken for the app:
+
+Quota limits exceeded
+I made some changes.
+Gemini 4 Hydrogen
+Ran for 0s
+Quota limits exceeded. Please view the https://aistudio.google.com/docs/rate-limits for details.
+Manual edit
+Edited 6 files
+src/sim/collisionSystem.test.ts
+src/sim/collisionSystem.ts
+src/sim/silentAdaptation.test.ts
+src/sim/silentAdaptation.ts
+src/world/terrainBake.test.ts
+src/world/terrainBake.ts
+Action history
+Here are key actions taken for the app:
+
+Built
+Used browser, took 6 screenshots
+The cockpit gear indicator now dynamically shifts color, glow, and mode (P, R, D, D+, L, B) based on your speed and road gradient, and the cockpit trip computer includes a live progress bar tracking the percentage of distance remaining to Tata Myst in Kasauli. Teleportation has been fixed across multi-word commands, landmark matching, and explore mode, with a new searchable Fast Travel map ([Y]) covering landmarks and saved pins. You can also jump to any destination directly through the AI Co-Pilot drawer or voice commands, with instant local fast-travel support even if the Gemini service is offline.
+Integrate a system that shows warnings in the 'next-turn-banner' when approaching known highway speed camera zones along the Delhi-Katra NE-5 or NH-5 corridor. Create a new modal that provides a full, scrollable list of the route's major junctions, highway changes, and towns passed, based on the journey from Gurugram to Kasauli. ## Rewritten realism prompt
+The previous prompt improved atmosphere but did not sufficiently constrain microclimates, psychological adaptation, distant-hill rendering, Chandigarh’s real spatial logic, collision geometry, and what-if experiments. It also allowed contradictions such as a car passing through walls or fitting beneath an interchange with insufficient clearance.
+The rewritten prompt below makes those failures impossible by treating the world as a physically consistent simulation, not a collection of attractive scenes.
+Text
+Create a hyper-realistic, geographically grounded, physically consistent
+3D driving simulator for the route from Gurugram, Haryana, to Kasauli,
+Himachal Pradesh, India.
+
+The world must follow the real corridor:
+Gurugram urban arterials, KMP Expressway, NH-48 plains corridor,
+Zirakpur and Chandigarh approach, Pinjore, Parwanoo, NH-5 mountain corridor,
+Kumarhatti switchbacks, Dharampur, and the final Kasauli ridge.
+
+Do not generate a fictional road.
+Do not route the player through unrelated destinations such as Tata Myst.
+Treat NH-5 as the principal mountain-road spine toward Kasauli.
+
+Use real route geometry from the Google Routes API and real elevation samples
+from the Google Elevation API. Decode the route polyline, resample it every
+20–25 meters, and fetch elevation at each sample. Build the road as a 3D
+Catmull-Rom spline mesh, not a flat texture.
+
+For every route segment, calculate:
+- Horizontal distance using Haversine
+- High-precision geodesic distance using Vincenty or an equivalent method
+- 3D road-surface distance including elevation
+- Gradient percentage
+- Curvature radius
+- Banking angle
+- Road width
+- Surface type
+- Terrain zone
+- Microclimate zone
+- Visibility distance
+- Safe driving speed
+
+The road must never float above terrain, sink into terrain,
+cut through buildings, intersect walls, pass through vehicles,
+or enter an interchange with insufficient vertical clearance.
+
+Before rendering any road, bridge, flyover, underpass, tunnel,
+retaining wall, barrier, building, tree, sign, or vehicle,
+run a collision and clearance validation system.
+
+Every vehicle must have an accurate bounding box:
+length, width, height, wheelbase, track width, ground clearance,
+mirror width, roof height, and turning radius.
+
+Every structure must have an accurate collision mesh:
+walls, medians, guardrails, crash barriers, retaining walls,
+bridge decks, flyovers, underpasses, toll booths, service roads,
+street furniture, trees, poles, signage, and buildings.
+
+The car must never pass through:
+- Walls
+- Barriers
+- Guardrails
+- Trees
+- Buildings
+- Retaining walls
+- Bridge supports
+- Toll booths
+- Other vehicles
+- Roadside objects
+- Terrain
+
+Every flyover, underpass, bridge, and interchange must have realistic
+vertical clearance. If the clearance is less than the vehicle height,
+the vehicle must not pass beneath it. Instead, use a valid alternative route,
+a realistic detour, or a correctly modeled higher-clearance structure.
+
+Do not create impossible geometry such as:
+- A car passing through a wall
+- A car clipping through a barrier
+- A car driving through a tree
+- A car entering an underpass with insufficient height
+- A road floating above a valley
+- A road cutting through a hillside without a cut slope
+- A bridge with no support structure
+- A flyover with no realistic ramp geometry
+- A road that changes width abruptly
+- A curve with an impossible radius for its speed
+
+The terrain must be constrained by real elevation data.
+Use Perlin or simplex noise only for local detail:
+small undulations, rocky patches, soil variation, forest-floor unevenness,
+and roadside embankments. Noise must never override real elevation,
+create impossible mountains, or contradict the route profile.
+
+Create believable microclimates along the route.
+Do not treat weather as one uniform background effect.
+
+Define microclimate zones based on:
+- Altitude
+- Valley depth
+- Slope orientation
+- Forest canopy
+- Moisture
+- Wind exposure
+- Urban heat
+- Time of day
+- Season
+- Distance from water bodies
+- Road cuttings and embankments
+
+Near Gurugram, create a hot, dry, dusty urban microclimate:
+warm haze, heat shimmer, hard sunlight, dusty road edges,
+sparse ornamental trees, and high ambient traffic noise.
+
+On the KMP Expressway, create an open, windy, engineered corridor:
+long sightlines, reflective road markings, clean concrete barriers,
+median planting, distant urban haze, and a sense of speed.
+
+In the plains, create a warm agricultural microclimate:
+golden fields, roadside trees, dust, insects, distant villages,
+long straight roads, and soft evening light.
+
+Near Pinjore and Parwanoo, create a transitional foothill microclimate:
+rising humidity, increasing vegetation, rocky slopes,
+narrowing road geometry, more curves, and cooler air.
+
+Near Kumarhatti, create a moist mountain-forest microclimate:
+dense pine forest, ferns, moss, wet leaves, dew, shaded forest floor,
+cool air, valley mist, layered ridges, and low visibility in shaded bends.
+
+Near Kasauli, create a high-ridge microclimate:
+crisp air, pine canopy, colonial-era greenery, quiet settlements,
+cloud inversions below the road, wind exposure,
+and dramatic views across distant hill ranges.
+
+Mist must behave physically.
+It should gather in valleys, thicken in shaded forest bends,
+thin in sunlight, drift across ridgelines,
+and become denser after rain or at dawn.
+Dew must appear on leaves, guardrails, road edges,
+and vehicle glass in humid mountain zones.
+
+Render distant hills with atmospheric perspective.
+Far ridgelines must become progressively lighter, bluer,
+less saturated, and less detailed with distance.
+Use layered mountain silhouettes, aerial haze,
+cloud shadows, and depth-based fog.
+Do not render distant hills as flat cardboard cutouts.
+They must have believable ridge lines, valleys, forest texture,
+and atmospheric depth.
+
+Create a dynamic lighting and atmosphere system.
+At dawn, use cool blue-gray light, long shadows,
+low valley mist, and soft haze near Gurugram.
+At noon, use harsh sunlight, strong shadows, dust,
+and high contrast.
+At sunset, use warm amber light, long shadows,
+golden fields, and dramatic mountain silhouettes.
+At night, use headlights, reflective signage,
+darker forest, and limited visibility.
+In rain, create wet asphalt reflections, tire spray,
+reduced grip, wipers, and darker road edges.
+In fog, reduce distant detail, soften edges,
+add volumetric light, and create visible light shafts
+through pine trees.
+
+Vegetation must change gradually with altitude, moisture,
+slope, sunlight, and distance from the road.
+Use instanced vegetation for performance.
+Near Gurugram, use sparse ornamental trees and urban planting.
+On the KMP, use median planting and roadside trees.
+In the plains, use agricultural fields and scattered trees.
+In the foothills, use scrub, rocky slopes, and broadleaf trees.
+Near Kumarhatti, use dense pine forest, ferns, moss,
+wet leaves, and shaded ground.
+Near Kasauli, use pine canopy, colonial-era greenery,
+and quiet ridge vegetation.
+
+No tree may intersect the drivable road.
+Distant trees must use simplified geometry or billboards.
+Near trees must use higher-detail geometry and wind animation.
+Trees must lean naturally with wind and terrain exposure.
+
+The Chandigarh section must preserve its planned-sector identity.
+Use a rectangular sector-grid structure with sector modules
+approximately 800 by 1,200 meters.
+Add major V-roads, Madhya Marg, Uttar Marg,
+green buffers, tree-lined roads, sector numbering,
+Sector 17 commercial density, and the Capitol Complex
+as a distinct civic zone.
+
+Do not make the grid mechanically perfect.
+Add medians, service lanes, roundabouts, pedestrian crossings,
+building setbacks, trees, cycle lanes, and organic surface variation.
+The underlying structure must be recognizable,
+but the surface detail must feel lived-in and realistic.
+
+Create a minimal, non-blocking HUD.
+Never place HUD boxes in the center of the screen.
+Use thin, translucent, bottom-aligned panels.
+Show distance to the next meaningful destination:
+Kumarhatti, Kasauli, next viewpoint, next fuel station,
+next dhaba, and next major turn.
+Do not show only distance from the starting point.
+Navigation prompts should appear only near decision points
+and fade after the maneuver.
+
+Add a cinematic mode with almost no HUD.
+Add a driving mode with essential information only.
+Add a planning mode with route, elevation profile,
+waypoints, and AI companion.
+
+Implement a persistent save system.
+Autosave the exact player position, vehicle state, time of day,
+weather, route progress, discovered landmarks, photos,
+journal entries, and route choice every 10 seconds locally
+and every 30 seconds to Firestore.
+Create checkpoint saves at major waypoints.
+On reload, restore the exact same state.
+If cloud save fails, retain local save.
+If local save fails, show a recovery screen.
+Never silently lose progress.
+
+Add a Journey Map with teleport to:
+last checkpoint, discovered waypoints, saved photo locations,
+manually placed markers, route start, and destination if discovered.
+Do not force the player to replay the entire route after a lost session.
+
+Add a What-If Experiment Lab.
+The player must be able to test scenarios without permanently
+changing the main journey.
+
+Experiments must include:
+- Heavy rain near Kumarhatti
+- Dense fog before sunrise
+- Night driving through the mountains
+- A traffic jam near Zirakpur
+- A road closure on the Kumarhatti approach
+- An electric-vehicle range simulation
+- A fuel-vehicle range simulation
+- A scenic-route alternative
+- A fastest-route alternative
+- A low-traffic early-morning departure
+- A sunset arrival at Kasauli
+- A winter cold-weather scenario
+- A landslide or construction delay
+- A “what if I took the KMP route instead” comparison
+- A “what if I stopped at every viewpoint” journey
+
+Each experiment must show:
+- Changed route
+- Changed elevation profile
+- Changed travel time
+- Changed weather
+- Changed visibility
+- Changed vehicle energy use
+- Changed emotional atmosphere
+- Changed landmark availability
+- A clear before-and-after comparison
+
+Experiments must be reversible.
+The player must be able to return to the original journey
+without losing progress.
+
+Add a psychology-aware adaptive system.
+Do not diagnose the player.
+Do not label the player.
+Do not use invasive surveillance.
+Do not manipulate the player with streaks or guilt.
+
+Infer only broad, voluntary states:
+- Overwhelmed
+- Overconfident
+- Calm
+- Anxious
+- Bored
+- Foggy
+- Frustrated
+- Curious
+- Immersed
+
+If the player seems overwhelmed:
+- Reduce HUD information
+- Offer a rest stop
+- Reduce traffic density
+- Offer a simpler route
+- Avoid time pressure
+- Offer a scenic detour
+
+If the player seems overconfident:
+- Offer a challenging mountain section
+- Introduce wet roads
+- Add a hairpin
+- Offer a driving-skills challenge
+
+If the player seems calm:
+- Offer a viewpoint
+- Offer a photo opportunity
+- Offer a longer scenic route
+- Offer a deeper AI explanation
+
+If the player seems foggy:
+- Reduce visual complexity
+- Offer a break
+- Offer a simpler route
+- Avoid difficult traffic
+- Save progress automatically
+
+If the player seems frustrated:
+- Offer a recovery checkpoint
+- Offer an easier route
+- Offer a clear explanation
+- Avoid punishment
+- Preserve progress
+
+The AI companion must be contextual and optional.
+It should answer questions such as:
+- “What am I looking at right now?”
+- “Why does the road climb so sharply here?”
+- “What is the history of Chandigarh’s sector plan?”
+- “What should I see before Kasauli?”
+- “Is this a good place to stop for sunset?”
+- “What if I took the KMP route instead?”
+- “Create a cinematic caption for this photo.”
+- “Explain the elevation change in simple terms.”
+
+The companion must have access only to approved context:
+current location, route, elevation, time, weather,
+selected waypoint, and saved journal entries.
+
+The final visual standard:
+photorealistic, cinematic, atmospheric, geographically grounded,
+physically consistent, regionally specific, emotionally immersive,
+and technically stable.
+
+Avoid:
+- Generic “Indian road” stereotypes
+- Unrealistic gradients
+- Floating roads
+- Generic trees
+- Repetitive buildings
+- Impossible terrain
+- Cars passing through walls
+- Cars clipping through barriers
+- Cars entering low-clearance underpasses
+- Center-screen HUD clutter
+- Generic Chandigarh layouts
+- Fake mountain silhouettes
+- Static weather
+- Meaningless collectibles
+- Manipulative streak mechanics
+
+The world should feel like a real journey from the hot, dense plains
+of Gurugram to the cool, misty pine ridges above Kasauli.
+What this prompt fixes
+Problem	Fix
+Generic microclimates	Defines altitude, valley, forest, moisture, wind, and urban-heat zones
+Flat distant hills	Requires atmospheric perspective, layered ridgelines, and depth-based haze
+Missing psychology	Adds non-invasive emotional-state adaptation
+Manipulative motivation	Removes streak guilt and surveillance
+Generic Chandigarh	Requires sector-grid structure, V-roads, green buffers, and Sector 17
+Cars passing through walls	Requires collision meshes and validation
+Impossible interchange clearance	Requires vehicle-height checks and alternative routing
+Floating roads	Requires terrain deformation around road spline
+HUD blocking view	Requires bottom-aligned, translucent, contextual HUD
+Lost progress	Requires local autosave, cloud save, checkpoints, and recovery
+No teleport	Requires Journey Map and waypoint teleport
+Weak what-if mode	Requires reversible scenario experiments
+Generic AI companion	Requires route-aware, privacy-limited context
+Why this version is stronger
+This prompt forces AI Studio to build a simulation system, not merely generate scenery.
+It separates:
+Geographic truth: Real route, elevation, and landmarks.
+Physical truth: Collision, clearance, gradient, curvature, and vehicle dimensions.
+Atmospheric truth: Microclimates, mist, dew, wind, and distant-hill depth.
+Psychological truth: Emotional adaptation without surveillance.
+Persistence truth: Saves, checkpoints, recovery, and teleport.
+Interactive truth: What-if experiments that are reversible and meaningful.
+The most important addition is the collision and clearance validation system. Without it, AI Studio may produce a visually impressive world that is physically incoherent: a car passing through a wall, clipping through a barrier, or entering an underpass with less clearance than the vehicle’s height.
+The second most important addition is the microclimate system. Mist should not be a global fog filter. It should gather in valleys, thicken in shaded forest bends, thin in sunlight, drift across ridgelines, and become denser after rain or at dawn.
+The third most important addition is the psychology-aware adaptive system. It should not diagnose the player or manipulate them. It should recognize broad states—overwhelmed, overconfident, calm, foggy, frustrated—and offer useful choices without punishment.
+The result should feel like a real journey: physically coherent, emotionally responsive, geographically grounded, and visually immersive enough that the player forgets they are looking at a simulation.Implement text-to-speech voice announcements for upcoming highway exits and switchback turns as the driver approaches them. Enhance the speedometer gauge needle animation with smoother physics interpolation and acceleration spring damping.
+/
+
+2
+1
+6

@@ -1,0 +1,1076 @@
+## Why the visuals do not match real-world roads
+
+The visuals in your Gurugram-to-Kasauli simulator do not match reality because the app is likely generating a **generic “Indian road” scene** rather than reconstructing a **specific, geographically grounded corridor**. AI Studio can generate impressive images and code, but it does not automatically know the exact curvature of the KMP Expressway, the precise width of NH-48, the actual sector grid of Chandigarh, the elevation profile of the Pinjore–Parwanoo climb, or the specific pine-forest character of the Kumarhatti approach.
+
+The result is a familiar-looking but subtly wrong world: roads may be too wide or too clean, trees may be generic, buildings may repeat, gradients may be too gentle, Chandigarh may lose its planned-sector structure, and the final Kasauli climb may feel like a generic mountain road rather than the real NH-5 corridor.
+
+The fix is not simply “make it more realistic.” The fix is to separate the product into layers:
+
+| Layer | What it controls | Why it matters |
+|---|---|---|
+| Geographic truth | Coordinates, route, elevation, road class | Prevents the world from becoming fictional |
+| Simulation truth | Vehicle physics, gradients, curvature, weather | Makes driving believable |
+| Visual truth | Materials, lighting, vegetation, architecture | Makes the world feel real |
+| Narrative truth | Landmarks, culture, journey progression | Makes the drive meaningful |
+| Persistence truth | Saves, teleport, resume, continuity | Makes the journey worth returning to |
+
+Google AI Studio can build full-stack apps and deploy them to Cloud Run; its build environment can use Firebase Firestore for persistent data and Firebase Authentication for sign-in flows.  That means your lost drive is not an unavoidable limitation of AI Studio. It is a missing persistence and state-recovery architecture. [aistudio.google](https://aistudio.google.com/docs/aistudio-build-mode)
+
+## The central visual failure
+
+The visuals fail because the AI is likely being asked to produce a scene from a vague prompt such as:
+
+> “Create a realistic road from Gurugram to Kasauli.”
+
+That prompt contains almost no constraints. The model must invent:
+
+- Road width.
+- Lane markings.
+- Surface material.
+- Gradient.
+- Curvature.
+- Vegetation.
+- Building style.
+- Weather.
+- Time of day.
+- Terrain relief.
+- Landmark placement.
+- Traffic behavior.
+- Regional transition.
+
+It will produce something plausible, but not necessarily geographically faithful.
+
+### What “realistic” actually means
+
+Realism is not the same as photographic detail. A road can be highly detailed and still feel fake if:
+
+- The gradient does not match elevation.
+- The curve radius does not match the terrain.
+- The trees do not match the biome.
+- The road width does not match its classification.
+- The buildings do not match the region.
+- The weather does not match the altitude.
+- The lighting does not match the time of day.
+- The road markings do not match Indian road conventions.
+- The terrain changes abruptly instead of gradually.
+- The Chandigarh grid is generic rather than sector-based.
+
+A truly realistic simulator needs **constraint-driven generation**, not prompt-driven imagination.
+
+## Teach AI Studio: how to think about the app
+
+AI Studio is not a game engine. It is an AI-assisted application-building environment. You must give it an architecture, not merely ask it to “make it realistic.”
+
+### AI Studio mental model
+
+Think of AI Studio as a collaborator that can:
+
+- Generate frontend code.
+- Generate backend logic.
+- Connect APIs.
+- Create UI components.
+- Write prompts.
+- Deploy an app.
+- Store data through Firebase.
+- Run AI generation.
+
+But it needs you to define:
+
+- The data model.
+- The state model.
+- The rendering approach.
+- The API boundaries.
+- The persistence rules.
+- The validation rules.
+- The visual constraints.
+- The fallback behavior.
+
+If you say, “Make the visuals realistic,” it will guess. If you say, “Use a route polyline from the Google Routes API, resample it every 25 meters, fetch elevation samples, build a road spline, constrain terrain to elevation, and render vegetation using biome rules,” it can build something much more credible.
+
+### AI Studio prompt discipline
+
+Use this structure for every major feature:
+
+```text
+ROLE
+You are a senior game-engine and geospatial frontend engineer.
+
+GOAL
+Build [feature].
+
+NON-NEGOTIABLE CONSTRAINTS
+1. [Hard rule]
+2. [Hard rule]
+3. [Hard rule]
+
+DATA INPUTS
+- [Data source]
+- [Format]
+- [Validation rules]
+
+OUTPUT
+- [Exact UI]
+- [Exact data structure]
+- [Exact behavior]
+
+FAILURE BEHAVIOR
+- [What happens if data is missing]
+- [What happens if API fails]
+- [What happens offline]
+
+QUALITY BAR
+- [Visual standard]
+- [Performance standard]
+- [Accessibility standard]
+```
+
+This prevents AI Studio from producing a beautiful but disconnected prototype.
+
+## Why the road looks wrong
+
+There are usually seven reasons the road does not match reality.
+
+### 1. The route is not geographically grounded
+
+If the app uses a straight line or a loosely generated path, the road cannot match reality.
+
+The correct approach is:
+
+1. Request a real route from Google Routes API.
+2. Decode the route polyline.
+3. Resample it at fixed intervals.
+4. Fetch elevation for each sample.
+5. Build a 3D road spline.
+6. Constrain terrain around the spline.
+7. Place landmarks at real coordinates.
+
+Google’s Routes API returns route geometry, legs, steps, distance, duration, and encoded polylines.  The route response includes a polyline for the route, each leg, and each step. 
+
+### 2. Elevation is missing or smoothed too aggressively
+
+If the road is flat, the mountain climb will feel fake. If elevation is over-smoothed, the switchbacks will lose their drama.
+
+The correct approach is:
+
+- Use real elevation samples.
+- Preserve major climbs.
+- Smooth only micro-noise.
+- Calculate gradient per segment.
+- Use gradient to affect vehicle physics.
+- Use gradient to affect road geometry.
+
+Google’s Elevation API supports elevation requests for discrete locations and sampled elevation along a path. 
+
+### 3. The road is generated as a texture, not geometry
+
+If the road is a flat image on a plane, it will look wrong when the terrain rises or curves.
+
+The road must be a 3D spline-based mesh:
+
+```text
+Route polyline
+      ↓
+Resample points
+      ↓
+Create centerline spline
+      ↓
+Calculate tangent and normal
+      ↓
+Create road cross-section
+      ↓
+Build road mesh
+      ↓
+Apply road material
+      ↓
+Add lane markings, barriers, shoulders
+```
+
+A road texture alone cannot create believable banking, elevation, curvature, or terrain interaction.
+
+### 4. The terrain is generated independently of the road
+
+If terrain is generated first and the road is placed afterward, the road may float, cut through hills, or sit in impossible positions.
+
+The correct order is:
+
+```text
+Real elevation data
+      ↓
+Terrain base mesh
+      ↓
+Road spline
+      ↓
+Terrain deformation around road
+      ↓
+Cut slopes and embankments
+      ↓
+Retaining walls where needed
+      ↓
+Vegetation placement
+      ↓
+Landmark placement
+```
+
+The road should shape the terrain, not merely sit on top of it.
+
+### 5. Vegetation is generic
+
+Generic trees destroy regional identity. North India’s transition from plains to the Shivalik foothills should feel specific.
+
+Use biome rules:
+
+| Zone | Vegetation character |
+|---|---|
+| Gurugram | Sparse ornamental trees, dust, urban planting |
+| KMP corridor | Median planting, roadside trees, open fields |
+| Plains | Agricultural fields, scattered trees, roadside vegetation |
+| Foothills | Scrub, rocky slopes, broadleaf trees |
+| Kumarhatti | Dense pine, ferns, moss, shaded forest floor |
+| Kasauli | Pine canopy, colonial-era greenery, misty ridges |
+
+Vegetation should respond to elevation, moisture, slope, sunlight, and distance from the road.
+
+### 6. Lighting is generic
+
+Lighting is more important than polygon count. A scene can have detailed geometry but still feel fake if the lighting is wrong.
+
+Use a lighting model based on:
+
+- Time of day.
+- Sun angle.
+- Altitude.
+- Weather.
+- Humidity.
+- Fog density.
+- Shadow direction.
+- Sky color.
+- Ambient occlusion.
+- Surface reflectance.
+
+The same road should look different at 6 AM, noon, sunset, and night.
+
+### 7. The world lacks regional specificity
+
+The AI may generate “Indian road” rather than “NH-5 near Kumarhatti.”
+
+Add regional constraints:
+
+- Indian road signage.
+- Correct lane markings.
+- Indian vehicle mix.
+- Local architecture.
+- Regional vegetation.
+- Local commercial patterns.
+- Mountain-road infrastructure.
+- Chandigarh sector-grid structure.
+- Kasauli colonial-era visual language.
+
+## Teach AI Studio: build the route engine first
+
+Do not begin with visuals. Begin with geographic truth.
+
+### Step 1: Route request
+
+Ask AI Studio to create a route service:
+
+```text
+Create a RouteService that accepts origin and destination
+coordinates and returns:
+
+- Route polyline
+- Distance
+- Duration
+- Steps
+- Road names
+- Elevation samples
+- Gradient per segment
+- Curvature per segment
+- Terrain zone per segment
+
+Use Google Routes API for route geometry.
+Use Google Elevation API for elevation sampling.
+Cache the processed route in Firestore.
+Never store raw Google Maps content beyond permitted caching.
+```
+
+Google Maps Platform terms restrict pre-fetching, indexing, storing, and redistributing Maps content, including map tiles, Street View images, geocodes, directions, elevation values, and roads information. [developers.google](https://developers.google.com/maps/faq)
+
+### Step 2: Route processing
+
+Ask AI Studio to create a route-processing pipeline:
+
+```text
+Create a RouteProcessor that:
+
+1. Decodes the route polyline.
+2. Resamples the route every 25 meters.
+3. Requests elevation for each sample.
+4. Calculates horizontal distance using Haversine.
+5. Calculates 3D surface distance including elevation.
+6. Calculates gradient percentage.
+7. Calculates curvature radius.
+8. Detects road class.
+9. Detects terrain zone.
+10. Saves the processed route to Firestore.
+
+Do not use straight-line distance as driving distance.
+Use Haversine for aerial distance.
+Use Vincenty or an equivalent geodesic method for high-precision calibration.
+```
+
+### Step 3: Road mesh
+
+Ask AI Studio to create a road-mesh generator:
+
+```text
+Create a RoadMeshGenerator that:
+
+1. Takes the processed route samples.
+2. Builds a Catmull-Rom spline.
+3. Calculates tangent, normal, and binormal vectors.
+4. Creates a road cross-section.
+5. Generates a road mesh.
+6. Adds lane markings.
+7. Adds shoulders.
+8. Adds barriers where required.
+9. Adds road-edge geometry.
+10. Ensures the road follows elevation exactly.
+
+The road must never float above terrain
+or cut through hills.
+```
+
+### Step 4: Terrain generation
+
+Ask AI Studio to create a terrain generator:
+
+```text
+Create a TerrainGenerator that:
+
+1. Uses real elevation samples as the base.
+2. Adds Perlin or simplex noise only for local detail.
+3. Deforms terrain around the road spline.
+4. Creates cut slopes on uphill sides.
+5. Creates embankments on downhill sides.
+6. Adds retaining walls where slope is steep.
+7. Prevents vegetation from intersecting the road.
+8. Blends biome zones gradually.
+
+The terrain must be constrained by real elevation.
+Noise may add detail but must not override real elevation.
+```
+
+## Teach AI Studio: build the visual system
+
+Visual realism comes from constraints, not from asking for “hyper-realistic.”
+
+### Material system
+
+Ask AI Studio to create a material library:
+
+```text
+Create a material library with physically based materials for:
+
+- Dry asphalt
+- Wet asphalt
+- Dusty rural road
+- Mountain asphalt
+- Concrete barrier
+- Metal guardrail
+- Stone retaining wall
+- Pine bark
+- Pine needles
+- Moss
+- Grass
+- Soil
+- Rock
+- Vehicle paint
+- Glass
+- Tire rubber
+
+Each material must respond to:
+- Sunlight
+- Shadow
+- Wetness
+- Dust
+- Fog
+- Time of day
+- Camera distance
+```
+
+### Lighting system
+
+Ask AI Studio to create a lighting director:
+
+```text
+Create a LightingDirector that changes:
+
+- Sun angle
+- Sun color
+- Ambient light
+- Sky color
+- Fog density
+- Shadow softness
+- Exposure
+- Bloom
+- Volumetric light
+- Cloud shadows
+
+Based on:
+- Time of day
+- Altitude
+- Weather
+- Terrain zone
+- Route progress
+```
+
+### Atmosphere system
+
+Ask AI Studio to create an atmosphere system:
+
+```text
+Create an AtmosphereSystem that simulates:
+
+- Dust in plains
+- Heat haze near Gurugram
+- Open sky on expressway
+- Agricultural haze in plains
+- Foothill clarity
+- Forest moisture
+- Valley mist
+- Ridge fog
+- Cloud inversion near Kasauli
+- Dew on vegetation
+- Wet road reflections
+
+Mist density must increase with altitude,
+humidity, valley depth, and time of day.
+```
+
+## Teach AI Studio: build Chandigarh properly
+
+Chandigarh should not look like a generic city. It was planned by Le Corbusier with a rectangular grid-iron pattern organized around sectors.  Each sector is approximately 800 by 1,200 meters, and the original plan divided the city into 30 sectors with the Capitol Complex and Civic Centre as focal points. 
+
+### Sector-grid generator
+
+Ask AI Studio:
+
+```text
+Create a ChandigarhSectorGridGenerator that:
+
+1. Uses a rectangular sector-grid layout.
+2. Creates sector modules approximately 800 m by 1,200 m.
+3. Adds major V-roads between sectors.
+4. Adds Madhya Marg and Uttar Marg as major corridors.
+5. Adds green buffers and tree-lined roads.
+6. Adds sector numbering.
+7. Represents Sector 17 as a commercial center.
+8. Represents the Capitol Complex as a distinct civic zone.
+9. Adds realistic variation: medians, service lanes,
+   roundabouts, pedestrian crossings, building setbacks.
+10. Prevents the grid from looking mechanically perfect.
+
+The grid structure must be recognizable,
+but the surface detail must feel organic.
+```
+
+## Teach AI Studio: build the mountain section
+
+The Kumarhatti-to-Kasauli section should be the emotional climax.
+
+### Mountain-road generator
+
+Ask AI Studio:
+
+```text
+Create a MountainRoadGenerator for the NH-5 corridor
+from Parwanoo through Kumarhatti to Kasauli.
+
+Requirements:
+1. Use real elevation samples.
+2. Create believable switchbacks.
+3. Use narrow mountain-road geometry.
+4. Add guardrails and retaining walls.
+5. Add cut slopes and forest edges.
+6. Add fog that responds to valleys and altitude.
+7. Add pine forest with instanced vegetation.
+8. Add wet-road patches and dew.
+9. Add gradient signage.
+10. Add trucks, local traffic, and roadside settlements.
+11. Ensure the final approach feels like a ridge climb.
+12. Do not route the player through unrelated destinations
+    such as Tata Myst.
+```
+
+## Teach AI Studio: build the save system
+
+Your lost progress is a critical failure. The app must save continuously and allow easy teleport.
+
+### Save-state model
+
+Create a complete journey state:
+
+```json
+{
+  "journey_id": "gurugram_kasauli_2026_12_08",
+  "user_id": "user_123",
+  "route_id": "gurugram_kasauli_v4",
+  "current_position": {
+    "lat": 30.8721,
+    "lng": 77.0521,
+    "elevation_m": 918,
+    "distance_from_start_m": 168400,
+    "road_progress": 0.78
+  },
+  "vehicle": {
+    "type": "suv",
+    "fuel_percent": 62,
+    "battery_percent": null,
+    "damage": 0,
+    "speed_kmh": 48,
+    "heading_deg": 128
+  },
+  "world_state": {
+    "time_of_day": "17:42",
+    "weather": "light_mist",
+    "fog_density": 0.42,
+    "traffic_density": 0.31,
+    "season": "winter"
+  },
+  "progress": {
+    "discovered_landmarks": ["gurugram", "kmp", "chandigarh", "kumarhatti"],
+    "completed_stops": [],
+    "photos": [],
+    "journal_entries": [],
+    "route_choice": "nh5_mountain_route"
+  },
+  "saved_at": "2026-12-08T14:22:31Z",
+  "version": 4
+}
+```
+
+### Save architecture
+
+Ask AI Studio:
+
+```text
+Create a JourneySaveSystem with three layers:
+
+1. Local autosave every 10 seconds
+   using IndexedDB.
+
+2. Cloud save every 30 seconds
+   using Firestore.
+
+3. Checkpoint save at every major waypoint.
+
+The save must include:
+- Exact player position
+- Vehicle state
+- Time of day
+- Weather
+- Route progress
+- Discovered landmarks
+- Photos
+- Journal entries
+- Route choice
+- World state
+
+The app must restore the exact same state on reload.
+If cloud save fails, local save must remain available.
+If local save fails, show a recovery screen.
+Never allow progress to be silently lost.
+```
+
+AI Studio supports Firebase Firestore for persistent storage and Firebase Authentication for sign-in.  Firebase Studio documentation also notes that Gemini may use local browser storage and mock authentication when persistence is not yet available, which is why you must explicitly require real persistence. [aistudio.google](https://aistudio.google.com/docs/aistudio-build-mode)
+
+### Teleport system
+
+Add a **Journey Map** with fast travel.
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  JOURNEY MAP                                                                  │
+├──────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ● Gurugram                        ● KMP Expressway                          │
+│  ● Delhi border                    ● Sonipat–Panipat corridor                 │
+│  ● Chandigarh                      ● Pinjore                                  │
+│  ● Parwanoo                        ● Kumarhatti                               │
+│  ● Dharampur                       ● Kasauli                                  │
+│                                                                              │
+│  Current position: 168 km · 918 m · Near Kumarhatti                           │
+│                                                                              │
+│  [Teleport to last checkpoint]                                                │
+│  [Teleport to discovered waypoint]                                            │
+│  [Teleport to saved photo location]                                           │
+│  [Restart from Gurugram]                                                      │
+│                                                                              │
+│  Last saved: 2 minutes ago                                                    │
+│  Autosave: On                                                                 │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+Teleport should be allowed only to:
+
+- Last checkpoint.
+- Discovered waypoints.
+- Saved photo locations.
+- Manually placed markers.
+- Route start.
+- Destination, if already discovered.
+
+This preserves exploration while preventing catastrophic progress loss.
+
+## Teach AI Studio: build the HUD correctly
+
+The HUD should not block the road. It should provide context without dominating the screen.
+
+### HUD principles
+
+- Keep the center clear.
+- Use thin, translucent panels.
+- Place information at the bottom.
+- Show distance to future destinations.
+- Hide irrelevant data.
+- Auto-hide after inactivity.
+- Offer cinematic mode.
+- Use contextual navigation only at decision points.
+
+### HUD layout
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                                                                               │
+│                                                                               │
+│                                                                               │
+│                                                                               │
+│                                                                               │
+│                                                                               │
+│                                                                               │
+│                                                                               │
+│                                                                               │
+│  ┌──────────────────────────────────────────────────────────────────────────┐│
+│  │ Kumarhatti 14 km · 22 min   |   Kasauli 31 km · 48 min   |  Mist 62%     ││
+│  └──────────────────────────────────────────────────────────────────────────┘│
+│                                                                               │
+│  62 km/h · 1,080 m · 7.8% uphill                                    [HUD ▾]  │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Contextual navigation
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                         ┌───────────────────────────┐                        │
+│                         │  In 650 m                 │                        │
+│                         │  Keep left toward NH-5    │                        │
+│                         │  Kumarhatti · 14 km       │                        │
+│                         └───────────────────────────┘                        │
+│                                                                               │
+│  42 km/h · 1,020 m · 6.2% uphill                                             │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+After the maneuver, the panel fades away.
+
+## Teach AI Studio: build the psychology layer
+
+The simulator should not only look real. It should feel emotionally intelligent.
+
+### Emotional states
+
+The app should recognize broad states without surveillance:
+
+- Overwhelmed.
+- Overconfident.
+- Calm.
+- Anxious.
+- Bored.
+- Foggy.
+- Frustrated.
+- Curious.
+- Immersed.
+
+### Emotional adaptation
+
+If the player seems overwhelmed:
+
+- Reduce HUD information.
+- Offer a rest stop.
+- Reduce traffic density.
+- Offer a simpler route.
+- Avoid time pressure.
+- Offer a scenic detour.
+
+If the! player seems overconfident:
+
+- Offer a challenging mountain section.
+- Introduce wet roads.
+- Add a hairpin.
+- Offer a driving-skills challenge.
+
+If the player seems calm:
+
+- Offer a viewpoint.
+- Offer a photo opportunity.
+- Offer a longer scenic route.
+- Offer a deeper AI explanation.
+
+If the player seems foggy:
+
+- Reduce visual complexity.
+- Offer a break.
+- Offer a simpler route.
+- Avoid difficult traffic.
+- Save progress automatically.
+
+## The psychology of immersion
+
+Immersion is not just visual fidelity. It is the feeling that the world responds meaningfully to the player.
+
+### Presence
+
+Presence increases when:
+
+- The world feels continuous.
+- The player has agency.
+- The environment responds to actions.
+- The journey has emotional rhythm.
+- The player can return without losing progress.
+- The interface does not interrupt the experience.
+
+### Flow
+
+Flow occurs when challenge matches skill. Too easy becomes boring; too hard becomes frustrating.
+
+The mountain section should offer:
+
+- Gradual difficulty.
+- Clear feedback.
+- Recoverable mistakes.
+- Meaningful choices.
+- Visible progress.
+- Emotional payoff.
+
+### Autonomy
+
+The player should feel in control:
+
+- Choose route.
+- Choose pace.
+- Choose stops.
+- Choose weather.
+- Choose time of day.
+- Choose camera.
+- Choose HUD density.
+- Choose teleport behavior.
+
+### Competence
+
+The player should feel capable:
+
+- Clear road feedback.
+- Fair difficulty.
+- Visible improvement.
+- Useful navigation.
+- Recoverable errors.
+
+### Relatedness
+
+The player should feel connected:
+
+- Shared journeys.
+- Photo sharing.
+- Journal entries.
+- Teacher or friend routes.
+- Community waypoints.
+
+## Why AI Studio visuals fail: technical causes
+
+### 1. Prompt vagueness
+
+“Make it realistic” is too vague.
+
+### 2. Missing elevation data
+
+Without elevation, the road cannot climb believably.
+
+### 3. Missing route geometry
+
+Without real route geometry, the road cannot follow real geography.
+
+### 4. Missing biome rules
+
+Without biome rules, vegetation becomes generic.
+
+### 5. Missing material response
+
+Without PBR materials, surfaces look flat.
+
+### 6. Missing lighting logic
+
+Without time-of-day logic, the scene feels static.
+
+### 7. Missing level of detail
+
+Without LOD, performance suffers and detail becomes inconsistent.
+
+### 8. Missing streaming
+
+Without streaming, large worlds fail to load smoothly.
+
+### 9. Missing persistence
+
+Without saves, the journey feels disposable.
+
+### 10. Missing emotional design
+
+Without psychological design, the world feels functional but empty.
+
+## The correct AI Studio build sequence
+
+```text
+1. Define route data model
+2. Connect Google Routes API
+3. Decode polyline
+4. Resample route
+5. Fetch elevation
+6. Calculate gradient and curvature
+7. Build road spline
+8. Build terrain
+9. Add road mesh
+10. Add materials
+11. Add lighting
+12. Add vegetation
+13. Add landmarks
+14. Add HUD
+15. Add save system
+16. Add teleport
+17. Add AI companion
+18. Add image generation
+19. Add psychology layer
+20. Test and iterate
+```
+
+## The correct visual pipeline
+
+```text
+Real route
+      ↓
+Real elevation
+      ↓
+Road spline
+      ↓
+Terrain deformation
+      ↓
+Material assignment
+      ↓
+Vegetation placement
+      ↓
+Lighting
+      ↓
+Atmosphere
+      ↓
+Landmarks
+      ↓
+Camera
+      ↓
+HUD
+      ↓
+Save
+```
+
+## The correct psychology pipeline
+
+```text
+Player state
+      ↓
+Emotional inference
+      ↓
+Adaptive UI
+      ↓
+Adaptive difficulty
+      ↓
+Adaptive narrative
+      ↓
+Adaptive AI companion
+      ↓
+Emotional payoff
+```
+
+## The correct persistence pipeline
+
+```text
+Player action
+      ↓
+State update
+      ↓
+Local autosave
+      ↓
+Cloud save
+      ↓
+Checkpoint save
+      ↓
+Recovery state
+      ↓
+Teleport options
+```
+
+## The correct AI Studio workflow
+
+```text
+1. Describe architecture
+2. Define data model
+3. Define API boundaries
+4. Define persistence
+5. Define visual constraints
+6. Define psychology rules
+7. Generate code
+8. Test route accuracy
+9. Test save reliability
+10. Test visual coherence
+11. Iterate
+```
+
+## The separate 600-word realism prompt
+
+```text
+Create a hyper-realistic, geographically grounded 3D driving simulator
+for the route from Gurugram, Haryana, to Kasauli, Himachal Pradesh, India.
+
+Use real route geometry from the Google Routes API, real elevation samples
+from the Google Elevation API, and a constrained procedural terrain system.
+Do not generate a fictional road. The world must follow the actual corridor:
+Gurugram urban arterials, KMP Expressway, NH-48 plains corridor,
+Zirakpur and Chandigarh approach, Pinjore, Parwanoo, NH-5 mountain corridor,
+Kumarhatti switchbacks, Dharampur, and the final Kasauli ridge.
+
+The road must be a 3D spline-based mesh, not a flat texture.
+Build the road from a Catmull-Rom spline fitted to the decoded route polyline.
+Resample the route every 25 meters. Fetch elevation at each sample.
+Calculate horizontal distance using Haversine and 3D surface distance
+including elevation. Calculate gradient, curvature radius, banking,
+and road width for every segment.
+
+The terrain must be constrained by real elevation. Use Perlin or simplex noise
+only for believable local detail: small undulations, rocky patches, soil variation,
+forest-floor unevenness, and roadside embankments. Noise must never override
+the real elevation profile or create impossible mountains.
+
+Render the road with physically based materials:
+dry asphalt, wet asphalt, dusty rural road, mountain asphalt,
+concrete barriers, metal guardrails, stone retaining walls,
+road markings, gravel shoulders, tire wear, cracks, mossy edges,
+and damp patches. Roads must widen and narrow appropriately:
+wide urban arterials near Gurugram, controlled-access geometry on the KMP,
+busy national-highway character on NH-48, and narrow mountain-road geometry
+on the NH-5 climb.
+
+Create believable Indian road furniture:
+correct-style lane markings, reflective road studs, gradient warning signs,
+hairpin signage, distance markers, milestone-style markers, guardrails,
+crash barriers, cut-slope protection, retaining walls, roadside drains,
+streetlights, toll infrastructure, bus stops, small shops, dhabas,
+fuel stations, local vehicles, trucks, buses, motorcycles, and pedestrians
+where appropriate.
+
+Vegetation must change gradually with altitude and moisture.
+Near Gurugram, use sparse ornamental trees, dust, urban planting, and open sky.
+On the KMP, use median planting and roadside trees.
+In the plains, use agricultural fields, scattered trees, roadside vegetation,
+and warm dusty light.
+In the foothills, use scrub, rocky slopes, broadleaf trees, and increasing curve density.
+Near Kumarhatti, use dense pine forest, ferns, moss, shaded forest floor,
+wet leaves, dew, mist, and layered mountain ridges.
+Near Kasauli, use pine canopy, colonial-era greenery, quiet ridge settlements,
+and cloud inversions below the road.
+
+Use instanced vegetation for performance.
+Trees must respond to elevation, slope, moisture, sunlight, and distance from the road.
+No tree may intersect the drivable road.
+Distant trees must use simplified geometry or billboards.
+Near trees must use higher-detail geometry and wind animation.
+
+Create a dynamic lighting and atmosphere system.
+At dawn, use cool blue-gray light, long shadows, low mist in valleys,
+and soft haze near Gurugram.
+At noon, use harsh sunlight, strong shadows, dust, and high contrast.
+At sunset, use warm amber light, long shadows, golden fields,
+and dramatic mountain silhouettes.
+At night, use headlights, reflective signage, darker forest,
+and limited visibility.
+In mist, reduce distant detail, soften edges, add volumetric light,
+and create visible light shafts through pine trees.
+
+The Chandigarh section must preserve its planned-sector identity.
+Use a rectangular sector-grid structure with sector modules approximately
+800 by 1,200 meters, major V-roads, Madhya Marg and Uttar Marg,
+green buffers, tree-lined roads, sector numbering, Sector 17 commercial density,
+and the Capitol Complex as a distinct civic zone.
+Do not make the grid mechanically perfect:
+add medians, service lanes, roundabouts, pedestrian crossings,
+building setbacks, trees, and organic surface variation.
+
+The Kumarhatti-to-Kasauli section must feel like a real mountain ascent.
+Create narrow lanes, tight hairpins, steep gradients, retaining walls,
+cut slopes, guardrails, fog, wet patches, mossy edges,
+pine-covered slopes, layered valleys, distant ridgelines,
+and a gradual transition from forest to ridge settlement.
+Do not route the player through unrelated destinations such as Tata Myst.
+Treat NH-5 as the principal mountain-road spine toward Kasauli.
+
+The camera must feel cinematic but stable.
+Use subtle camera shake on rough surfaces,
+natural lean into curves, smooth motion blur at high speed,
+and reduced shake during scenic stops.
+The player must always see the road clearly.
+Do not place HUD boxes in the center of the screen.
+
+The HUD must be minimal, translucent, and bottom-aligned.
+Show distance to the next meaningful destination:
+Kumarhatti, Kasauli, next viewpoint, next fuel station,
+next dhaba, and next major turn.
+Do not show only distance from the starting point.
+Navigation prompts should appear only near decision points
+and fade after the maneuver.
+
+Implement a persistent save system.
+Autosave the exact player position, vehicle state, time of day,
+weather, route progress, discovered landmarks, photos, journal entries,
+and route choice every 10 seconds locally and every 30 seconds to Firestore.
+Create checkpoint saves at major waypoints.
+On reload, restore the exact same state.
+If cloud save fails, retain local save.
+If local save fails, show a recovery screen.
+Never silently lose progress.
+
+Add a Journey Map with teleport to:
+last checkpoint, discovered waypoints, saved photo locations,
+manually placed markers, route start, and destination if discovered.
+Do not force the player to replay the entire route after a lost session.
+
+Add contextual discovery events:
+apple orchards, roadside fruit stalls, mist banks, monkey troops,
+landslide warnings, tea stops, dhabas, viewpoints, cloud inversions,
+school zones, truck convoys, rain showers, and temple bells.
+Events must appear only when route, elevation, season, and terrain
+conditions support them.
+
+The final visual standard:
+photorealistic, cinematic, atmospheric, geographically grounded,
+regionally specific, emotionally immersive, and technically stable.
+Avoid generic “Indian road” stereotypes.
+Avoid unrealistic gradients, floating roads, generic trees,
+repetitive buildings, impossible terrain, or center-screen HUD clutter.
+The world should feel like a real journey from the hot, dense plains
+of Gurugram to the cool, misty pine ridges above Kasauli.
+```
+
+## Final product standard
+
+The simulator becomes believable when the player can feel the transition from Gurugram’s dry urban haze to Kasauli’s cool pine-covered ridge. They should notice dew on leaves, mist gathering in valleys, a truck rounding a hairpin, an apple stall appearing at the right altitude, and the elevation graph quietly confirming that they are climbing into another world.
+
+The product becomes emotionally intelligent when it recognizes that a player may be overwhelmed, overconfident, calm, foggy, or frustrated—and adapts without becoming intrusive. It should not diagnose, label, or manipulate. It should offer choice, reduce unnecessary load, preserve progress, and make the next step feel possible.
+
+The product becomes worth returning to when the player can lose the tab, return later, teleport to their last checkpoint, and continue the same journey with the same weather, time, vehicle state, and emotional context.
