@@ -47,14 +47,14 @@ export const MINIMAP_JUNCTION_CONFIG = {
 
 export const COCKPIT_VISUAL_CONFIG = {
   pillar: {
-    width: 0.032,
+    width: 0.02,
     height: 1.16,
-    depth: 0.042,
-    xOffset: 0.90,
+    depth: 0.028,
+    xOffset: 0.98,
     y: 1.24,
-    z: -0.52,
+    z: -0.56,
     rotX: 0.62,
-    rotZ: 0.07,
+    rotZ: 0.045,
   },
   doorSill: {
     width: 0.052,

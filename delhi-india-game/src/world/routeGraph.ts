@@ -2155,6 +2155,24 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
   },
 ];
 
+// NH-5 / hill safety limits: winding Himalayan sections are posted at 60-65 km/h
+// (and hairpin spurs lower still) matching real HP/PWD signage, instead of the
+// 82-115 km/h expressway-style limits some hill segments carried.
+const NH5_HILL_SAFE_LIMIT_KMH = 62;
+const NH5_HILL_SEGMENT_IDS = new Set([
+  'pinjore_nh5',
+  'himalayan_expy_dharampur',
+  'nh5_narkanda',
+  'kasauli_old_mall',
+  'kumarhatti_nahan_joharji',
+  'joharji_tata_myst',
+]);
+for (const seg of RAW_SEGMENTS) {
+  if (NH5_HILL_SEGMENT_IDS.has(seg.id)) {
+    seg.speedLimitKmh = Math.min(seg.speedLimitKmh, NH5_HILL_SAFE_LIMIT_KMH);
+  }
+}
+
 // Canonical primary corridor for cumulative kilometer measurement
 export const CANONICAL_PATH_IDS = [
   'spr_gurugram',

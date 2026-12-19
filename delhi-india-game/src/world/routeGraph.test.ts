@@ -419,7 +419,9 @@ test('Corridor exposes all 8 interchange styles, highway tunnels, Kalka-Shimla T
   assert.ok(tunnelCount >= 2, `Expected >= 2 highway tunnels on foothills/NH-5, got ${tunnelCount}`);
   assert.ok(heritageRailwaySegs >= 1, 'Expected Kalka-Shimla heritage railway on Himalayan Expy');
 
-  // Verify ~5-6 min (295-375s) canonical trip time with simSpeedScale at realistic cruise speeds
+  // Verify ~5-6.5 min canonical trip time with simSpeedScale at realistic cruise
+  // speeds. NH-5 hill segments are now posted at 60-65 km/h, which lengthens the
+  // compressed run slightly toward the app's 6.5-minute target.
   const { WORLD_MS_PER_KMH } = await import('../sim/vehiclePhysics');
   const canonicalIds = [
     'spr_gurugram',
@@ -443,8 +445,8 @@ test('Corridor exposes all 8 interchange styles, highway tunnels, Kalka-Shimla T
     totalSec += seg.worldLength / cruiseMps;
   }
   assert.ok(
-    totalSec >= 295 && totalSec <= 375,
-    `Canonical Gurugram->Kasauli scaled drive time (${totalSec.toFixed(1)}s) should land around 5-6 minutes`
+    totalSec >= 295 && totalSec <= 400,
+    `Canonical Gurugram->Kasauli scaled drive time (${totalSec.toFixed(1)}s) should land around 5-6.5 minutes`
   );
 
   const act1 = computeRouteActScale('spr_gurugram', 0.2);

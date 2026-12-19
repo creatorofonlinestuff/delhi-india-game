@@ -1,4 +1,5 @@
 import { computeHaversineKm, GpsReading } from '../world/routeGraph';
+import { toSpokenPlaceNames } from '../audio/placePronunciation';
 
 export type GpsExitStage = 'approach' | 'imminent';
 
@@ -234,7 +235,7 @@ export function speakTurnVoiceGuidance(
       return true;
     }
 
-    const utter = new SpeechSynthesisUtterance(message);
+    const utter = new SpeechSynthesisUtterance(toSpokenPlaceNames(message));
     const voice = selectPreferredEnglishVoice(synth);
     if (voice) utter.voice = voice;
     utter.rate = 1.04;

@@ -1657,6 +1657,8 @@ export function buildWorldEnvironment(
     vertexColors: true,
     side: THREE.DoubleSide,
     fog: false,
+    transparent: true,
+    opacity: 1,
   });
   materialsToDispose.push(panHorizonMat);
   const panHorizonGroup = new THREE.Group();
@@ -3912,7 +3914,6 @@ export function buildWorldEnvironment(
         ? isMountainSection(panSmp.elevationM)
         : (isHill || isUk) && elevationHereM > 600;
       let uphillSide: 1 | -1 = 1;
-      let slopeDeltaM = 0;
       if (isHill || isUk || isCustomPan) {
         const probe = 45;
         const yLeft = getSculptedHillY(
@@ -3923,11 +3924,11 @@ export function buildWorldEnvironment(
           pt.position.x + pt.right.x * probe,
           pt.position.z + pt.right.z * probe
         );
-        slopeDeltaM = Math.abs(yRight - yLeft);
         uphillSide = yRight >= yLeft ? 1 : -1;
       }
-      // Open-mountain sightline rule: dense trees hug the uphill cut slope only; valley side stays open.
-      const openValleyGating = mountainSection && slopeDeltaM > 2.5;
+      // Open-mountain sightline rule: dense trees hug the uphill cut slope only;
+      // the valley side stays open even when the nearby shelf reads flat.
+      const openValleyGating = mountainSection;
       for (const side of [-1, 1]) {
         if (
           openValleyGating &&
@@ -5153,10 +5154,15 @@ export function buildWorldEnvironment(
         ambalaZirakpurShivalikVista.visible = false;
       }
       // Distant jagged Himalayan backdrop: always around the player on pan
-      // routes, and on the canonical route once the drive climbs into the hills.
-      const showHorizon = horizonEnabled && (isCustomPan || playerPos.y > 55);
+      // routes, and on the canonical route it grows monotonically with altitude
+      // instead of popping into view at full size.
+      const altFade = THREE.MathUtils.clamp((playerPos.y - 18) / 150, 0, 1);
+      const showHorizon = horizonEnabled && (isCustomPan || altFade > 0.02);
       panHorizonGroup.visible = showHorizon;
       if (showHorizon) {
+        const grow = isCustomPan ? 1 : 0.32 + 0.68 * altFade;
+        panHorizonGroup.scale.set(1, grow, 1);
+        panHorizonMat.opacity = isCustomPan ? 1 : 0.12 + 0.88 * altFade;
         panHorizonGroup.position.set(playerPos.x, playerPos.y * 0.45 - 6, playerPos.z);
       }      if (pooledLightTargetIntensity > 0 && whiteLampPositions.length > 0) {
         let idx0 = -1;
