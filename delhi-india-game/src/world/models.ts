@@ -3446,6 +3446,42 @@ export function createCloverleafInterchange(
   deckSurface.receiveShadow = true;
   group.add(deckSurface);
 
+  // Ground approaches: the cross expressway must climb from terrain level onto
+  // the overpass instead of floating as an isolated deck with open ends.
+  const approachLen = Math.max(52, clearanceY * 5.6);
+  const approachAngle = Math.atan2(clearanceY, approachLen);
+  for (const dir of [-1, 1]) {
+    const midX = dir * (bridgeSpan * 0.5 + approachLen * 0.5 - 0.6);
+    const midY = clearanceY * 0.5 + 0.1;
+    const ramp = new THREE.Mesh(
+      new THREE.BoxGeometry(approachLen, 1.5, crossWidth),
+      mats.concreteViaduct
+    );
+    ramp.position.set(midX, midY, 0);
+    ramp.rotation.z = dir * approachAngle;
+    ramp.receiveShadow = true;
+    group.add(ramp);
+
+    const approachSurface = new THREE.Mesh(
+      new THREE.BoxGeometry(approachLen - 0.6, 0.14, crossWidth - 1.6),
+      mats.asphaltExpressway
+    );
+    approachSurface.position.set(midX, midY + 0.82, 0);
+    approachSurface.rotation.z = dir * approachAngle;
+    approachSurface.receiveShadow = true;
+    group.add(approachSurface);
+
+    for (const pz of [-crossWidth * 0.48, crossWidth * 0.48]) {
+      const approachWall = new THREE.Mesh(
+        new THREE.BoxGeometry(approachLen, 1.05, 0.45),
+        mats.njBarrier
+      );
+      approachWall.position.set(midX, midY + 1.32, pz);
+      approachWall.rotation.z = dir * approachAngle;
+      group.add(approachWall);
+    }
+  }
+
   // Crash parapets + green/white anti-glare screens along cross overpass deck
   for (const pz of [-crossWidth * 0.48, crossWidth * 0.48]) {
     const wall = new THREE.Mesh(
