@@ -3,7 +3,7 @@ import * as xb from 'xrblocks';
 import { COCKPIT_VISUAL_CONFIG, HUD_FEATURE_FLAGS, MINIMAP_JUNCTION_CONFIG } from '../config';
 import { SoundEngine, SoundEngineTelemetry } from '../audio/soundEngine';
 import { createRoadsideSession, stepNearMiss, stepPitService } from '../sim/roadsideGameplay';
-import { createDriverScore, evaluateSpeedCameraPass } from '../sim/driverScore';
+import { createDriverScore, computeCameraGovernor, evaluateSpeedCameraPass } from '../sim/driverScore';
 import { ResilientStore } from '../lib/resilientStorage';
 import {
   getVehicleCockpitProfile,
@@ -281,6 +281,7 @@ export class DriveSimulation extends xb.Script {
   private lastCollisionToastMs = -10000;
   private roadsideSession = createRoadsideSession();
   private driverScore = createDriverScore();
+  private cameraWarnedIds = new Set<string>();
   private gameplayStore = new ResilientStore({ namespace: 'ncr_gameplay', schemaVersion: 1 });
   private journeyStorage = createResilientJourneyStorage();
   private lastAnalyticsCollisionMs = -10000;
@@ -2524,6 +2525,7 @@ export class DriveSimulation extends xb.Script {
 
   private restartDrive(): void {
     this.roadsideSession = createRoadsideSession();
+    this.cameraWarnedIds.clear();
     this.sound.unlock();
     this.handleClearInputs();
     this.resetAutoCalibration();
@@ -3122,6 +3124,36 @@ export class DriveSimulation extends xb.Script {
     };
   }
 
+  /**
+   * Active speed-camera governor: approaching an ANPR zone above the posted
+   * limit cuts throttle and applies the brakes, mirroring the e-challan that
+   * would otherwise be issued. Disabled when speed-limit enforcement is off.
+   */
+  private applyCameraGovernor(input: DriveControlsInput): DriveControlsInput {
+    const seg = this.network.getSegment(this.playerState.segmentId);
+    const alert = findUpcomingSpeedCamera(
+      this.network,
+      {
+        segmentId: this.playerState.segmentId,
+        s: this.playerState.s,
+        tripDirection: this.playerState.tripDirection,
+        steeredDirection: input.steerLeft ? 'left' : input.steerRight ? 'right' : 'straight',
+        speedKmh: this.playerState.speedKmh,
+        paceScale: seg.simSpeedScale ?? 1,
+      },
+      240
+    );
+    if (!alert) return input;
+    const governor = computeCameraGovernor({
+      distanceM: alert.distanceM,
+      speedKmh: this.playerState.speedKmh,
+      limitKmh: alert.speedLimitKmh ?? seg.speedLimitKmh,
+      enabled: this.config.speedLimitEnforced,
+    });
+    if (!governor.active || !governor.brake) return input;
+    return { ...input, throttle: false, brake: true };
+  }
+
   update(): void {
     const nowMs = performance.now();
     const wallDeltaMs = nowMs - this.lastClockMs;
@@ -3157,7 +3189,7 @@ export class DriveSimulation extends xb.Script {
       return;
     }
 
-    const input = this.readControls();
+    const input = this.applyCameraGovernor(this.readControls());
     const stepRes = stepPlayerVehicle(
       this.network,
       this.playerState,
@@ -3616,6 +3648,17 @@ export class DriveSimulation extends xb.Script {
     this.hud.updateNextTurnBanner(turnAlert, speedCamAlert);
 
     if (speedCamAlert) {
+      // Stakes warning before the camera: exactly what the pass would cost.
+      const governor = computeCameraGovernor({
+        distanceM: speedCamAlert.distanceM,
+        speedKmh: this.playerState.speedKmh,
+        limitKmh: speedCamAlert.speedLimitKmh ?? activeSeg.speedLimitKmh,
+        enabled: this.config.speedLimitEnforced,
+      });
+      if (governor.warning && !this.cameraWarnedIds.has(speedCamAlert.id)) {
+        this.cameraWarnedIds.add(speedCamAlert.id);
+        this.hud.showToast(`${governor.warning} · auto-braking engaged`);
+      }
       // Real consequences at the camera: e-challan + streak reset when over the
       // limit, XP bonus for a clean pass. Each camera counts once per trip.
       if (speedCamAlert.distanceM <= 70) {

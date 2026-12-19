@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cleanDriverMultiplier,
+  computeCameraGovernor,
   createDriverScore,
   evaluateSpeedCameraPass,
   STARTING_WALLET_INR,
@@ -57,4 +58,34 @@ test('wallet never goes negative and passing just under the tolerance is a bonus
   const over = evaluateSpeedCameraPass(state, 'cam_big', 180, 62);
   assert.equal(over.event, 'fine');
   assert.equal(over.state.walletInr, 0);
+});
+
+test('camera governor auto-brakes and quantifies the fine only when over the limit', () => {
+  const far = computeCameraGovernor({ distanceM: 300, speedKmh: 100, limitKmh: 62, enabled: true });
+  assert.equal(far.active, false);
+  assert.equal(far.brake, false);
+
+  const under = computeCameraGovernor({ distanceM: 150, speedKmh: 55, limitKmh: 62, enabled: true });
+  assert.equal(under.active, true);
+  assert.equal(under.brake, false);
+  assert.equal(under.projectedFineInr, 0);
+
+  const over = computeCameraGovernor({ distanceM: 120, speedKmh: 92, limitKmh: 62, enabled: true });
+  assert.equal(over.active, true);
+  assert.equal(over.brake, true);
+  assert.equal(over.projectedFineInr, 600);
+  assert.match(over.warning, /e-challan/);
+  assert.match(over.warning, /120 m/);
+
+  const disabled = computeCameraGovernor({ distanceM: 60, speedKmh: 120, limitKmh: 62, enabled: false });
+  assert.equal(disabled.active, false);
+  assert.equal(disabled.brake, false);
+});
+
+test('camera governor brakes earlier for a bigger overspeed at the same distance', () => {
+  const mild = computeCameraGovernor({ distanceM: 205, speedKmh: 70, limitKmh: 62, enabled: true });
+  const severe = computeCameraGovernor({ distanceM: 205, speedKmh: 110, limitKmh: 62, enabled: true });
+  assert.equal(mild.brake, false);
+  assert.equal(severe.brake, true);
+  assert.ok(severe.projectedFineInr > 0);
 });
