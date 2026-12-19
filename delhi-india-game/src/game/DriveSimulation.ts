@@ -1932,7 +1932,9 @@ export class DriveSimulation extends xb.Script {
       this.lastAtmosphere = lighting.atmosphere;
       const renderer = xb.core.renderer as THREE.WebGLRenderer | undefined;
       if (renderer) {
-        renderer.toneMappingExposure = lighting.exposure;
+        // Clamp auto-exposure so golden-hour sun and headlight glare never blow
+        // out to pure white or crush the night scene to black.
+        renderer.toneMappingExposure = THREE.MathUtils.clamp(lighting.exposure, 0.55, 1.35);
       }
       const cam = xb.core.camera;
       if (cam) {

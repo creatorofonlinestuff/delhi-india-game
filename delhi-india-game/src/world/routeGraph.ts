@@ -2104,6 +2104,9 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
     flyoverCrossings: [
       { t: 0.35, label: 'Solan Bypass NH-5 Grade-Separated Bridge', angleDeg: 85, width: 14, clearanceY: 8.8, interchangeStyle: 'trumpet' },
     ],
+    tunnels: [
+      { id: 'barog_tunnel', name: 'Barog Tunnel (NH-5, single-bore heritage)', tStart: 0.38, tEnd: 0.44 },
+    ],
     nextOptions: [],
   },
   {

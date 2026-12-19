@@ -2230,18 +2230,20 @@ export function buildWorldEnvironment(
           dummy.updateMatrix();
           catEyeMatrices.push(dummy.matrix.clone());
         }
-      } else if (isHill || isCustomPan) {
-        for (const side of [-seg.width * 0.44, seg.width * 0.44]) {
-          dummy.position.set(
-            pt.position.x + pt.right.x * side,
-            pt.position.y + 0.07,
-            pt.position.z + pt.right.z * side
-          );
-          dummy.rotation.set(0, yaw, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          catEyeMatrices.push(dummy.matrix.clone());
-        }
+      }
+      // Retro-reflective edge studs on every carriageway edge so headlights
+      // bounce back along the lane boundary at night, median or not.
+      for (const side of [-1, 1]) {
+        const edge = side * (seg.width * 0.5 - 0.35);
+        dummy.position.set(
+          pt.position.x + pt.right.x * edge,
+          pt.position.y + 0.07,
+          pt.position.z + pt.right.z * edge
+        );
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        catEyeMatrices.push(dummy.matrix.clone());
       }
     }
 
@@ -2283,7 +2285,7 @@ export function buildWorldEnvironment(
             pt.position.z + pt.right.z * cutLat
           );
           dummy.rotation.set(0, yaw, cf.uphillSide * -0.44);
-          dummy.scale.set(1.75, cutH, 15.5);
+          dummy.scale.set(1.75, cutH, 26.5);
           dummy.updateMatrix();
           cutBankMatrices.push(dummy.matrix.clone());
 
@@ -2294,7 +2296,7 @@ export function buildWorldEnvironment(
             pt.position.z + pt.right.z * drainLat
           );
           dummy.rotation.set(0, yaw, 0);
-          dummy.scale.set(0.85, 0.24, 24.0);
+          dummy.scale.set(0.85, 0.24, 26.5);
           dummy.updateMatrix();
           drainMatrices.push(dummy.matrix.clone());
         }
@@ -2307,7 +2309,7 @@ export function buildWorldEnvironment(
             pt.position.z + pt.right.z * downLat
           );
           dummy.rotation.set(0, yaw, 0);
-          dummy.scale.set(1.15, wallH, 23.2);
+          dummy.scale.set(1.15, wallH, 26.5);
           dummy.updateMatrix();
           retainingWallMatrices.push(dummy.matrix.clone());
         }
