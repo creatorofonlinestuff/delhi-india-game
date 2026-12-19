@@ -28,25 +28,40 @@
       }
       #app-loader.is-done { opacity: 0; pointer-events: none; }
       #app-loader .loader-ring {
+        flex: 0 0 auto;
         width: 46px;
         height: 46px;
+        margin: 0 auto 4px;
         border-radius: 50%;
         border: 3px solid rgba(56, 189, 248, 0.18);
         border-top-color: #38bdf8;
         animation: app-loader-spin 0.9s linear infinite;
       }
       #app-loader h1 {
+        position: static !important;
+        inset: auto !important;
+        transform: none !important;
+        flex: 0 0 auto;
+        width: 100%;
         margin: 0;
+        line-height: 1.2;
         font-size: 17px;
         font-weight: 900;
         letter-spacing: 0.1em;
+        text-align: center;
         text-transform: uppercase;
       }
       #app-loader p {
+        position: static !important;
+        inset: auto !important;
+        transform: none !important;
+        flex: 0 0 auto;
+        width: 100%;
         margin: 0;
         max-width: 420px;
         text-align: center;
         font-size: 12px;
+        line-height: 1.4;
         color: #94a3b8;
       }
       @keyframes app-loader-spin { to { transform: rotate(360deg); } }
