@@ -1,5 +1,5 @@
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +88,44 @@ export async function createApp() {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
 
+  // --- Vercel Hobby CPU protection -----------------------------------------
+  // Cheap per-IP token bucket: rejects floods in microseconds before any
+  // handler touches an AI provider, database or external API.
+  const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const API_RATE_WINDOW_MS = 60_000;
+  const API_RATE_MAX = 120;
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? 'local')
+      .split(',')[0]
+      .trim();
+    const now = Date.now();
+    const bucket = apiRateBuckets.get(ip);
+    if (!bucket || bucket.resetAt <= now) {
+      if (apiRateBuckets.size > 4096) {
+        for (const [key, value] of apiRateBuckets) {
+          if (value.resetAt <= now) apiRateBuckets.delete(key);
+        }
+      }
+      apiRateBuckets.set(ip, { count: 1, resetAt: now + API_RATE_WINDOW_MS });
+      next();
+      return;
+    }
+    if (bucket.count >= API_RATE_MAX) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))));
+      res.status(429).json({ error: 'Too many requests. Please slow down.' });
+      return;
+    }
+    bucket.count += 1;
+    next();
+  });
+
+  const setPublicCache = (res: Response, sMaxAge: number, staleWhileRevalidate = sMaxAge * 2): void => {
+    res.setHeader(
+      'Cache-Control',
+      `public, s-maxage=${sMaxAge}, stale-while-revalidate=${staleWhileRevalidate}`
+    );
+  };
+
   app.get('/favicon.ico', (_req: Request, res: Response) => {
     res.setHeader('Content-Type', 'image/svg+xml');
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -95,6 +133,7 @@ export async function createApp() {
   });
 
   app.get('/api/health', (_req: Request, res: Response) => {
+    setPublicCache(res, 60, 120);
     res.json({
       ok: true,
       aiConfigured: hasConfiguredModelProvider(),
@@ -134,6 +173,7 @@ export async function createApp() {
         return [{ title: page.title.replace(/^File:/, ''), url: kind === 'video' ? info.url : info.thumburl ?? info.url,
           source: info.descriptionurl, license, author: (info.extmetadata?.Artist?.value ?? 'See source').replace(/<[^>]*>/g, '').slice(0, 180) }];
       }).slice(0, 3);
+      setPublicCache(res, 86400, 172800);
       res.json({ media });
     } catch { res.status(503).json({ error: 'Wikimedia Commons unavailable' }); }
   });
@@ -182,6 +222,9 @@ export async function createApp() {
     const lon = Number.isFinite(Number(req.query.lon))
       ? Number(req.query.lon)
       : SHIVALIK_ANCHOR_COORDS.lon;
+    // Live telemetry is shared by every client; 5 minutes of edge caching is
+    // indistinguishable from real time and costs zero function invocations.
+    setPublicCache(res, 300, 600);
 
     const mapsKey = getMapsApiKey();
     let quotaExceeded = false;
@@ -299,10 +342,12 @@ export async function createApp() {
 
   app.get('/api/maps/shivalik-topo', (_req: Request, res: Response) => {
     // Open static SRTM baseline profile only (Google Elevation API is never sampled for geometry)
+    setPublicCache(res, 86400, 172800);
     res.json(createDefaultShivalikTopo());
   });
 
   app.get('/api/routes/north-india', async (_req: Request, res: Response) => {
+    setPublicCache(res, 3600, 7200);
     const hubs = [
       { id: 'gurugram_cyberhub', name: 'Gurugram · Sector 72 / CyberHub', lat: 28.4065, lon: 77.0319, elevationM: 225, terrainType: 'plains_monotonic', segmentId: 'spr_gurugram' },
       { id: 'delhi_ncr', name: 'New Delhi · UER-II & IGI Corridor', lat: 28.6139, lon: 77.0285, elevationM: 229, terrainType: 'plains_monotonic', segmentId: 'uer_ii' },
@@ -486,6 +531,7 @@ export async function createApp() {
       reqType === 'hybrid' || reqType === 'roadmap' || reqType === 'satellite'
         ? reqType
         : 'terrain';
+    setPublicCache(res, 3600, 86400);
 
     const pathCoords = CALIBRATED_NH5_WAYPOINTS.map(
       (w) => `${w.lat.toFixed(4)},${w.lon.toFixed(4)}`
@@ -542,6 +588,11 @@ export async function createApp() {
   });
 
   app.post('/api/ai/copilot', async (req: Request, res: Response) => {
+    // Fast-fail before any prompt construction or analytics work.
+    if (!hasConfiguredModelProvider()) {
+      res.status(503).json({ error: 'No AI provider is configured on this deployment.' });
+      return;
+    }
     const body = (req.body || {}) as CopilotRequestBody;
     const roadName = String(body.roadName || 'SPR Gurugram').slice(0, 120);
     const routeName = String(body.routeName || 'Gurugram to Kasauli').slice(0, 120);
