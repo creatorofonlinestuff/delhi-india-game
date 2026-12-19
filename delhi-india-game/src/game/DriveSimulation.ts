@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import * as xb from 'xrblocks';
 import { COCKPIT_VISUAL_CONFIG, HUD_FEATURE_FLAGS, MINIMAP_JUNCTION_CONFIG } from '../config';
 import { SoundEngine, SoundEngineTelemetry } from '../audio/soundEngine';
+import { createRoadsideSession, stepNearMiss, stepPitService } from '../sim/roadsideGameplay';
+import {
+  getVehicleCockpitProfile,
+  VEHICLE_IDS,
+  type PlayerVehicleId,
+} from '../sim/vehicleCatalog';
 import {
   createTurnSignalState,
   setTurnSignalMode,
@@ -47,9 +53,11 @@ import {
   SelectableDestinationId,
 } from '../world/routeGraph';
 import {
+  applyGeographicRoute,
   computePanRouteSummary,
   CustomPanRoutePlan,
 } from '../world/panNorthIndiaRoute';
+import type { GeographicRoute } from '../world/geographicRoute';
 import {
   hasExplicitTeleportIntent,
   resolveTeleportTarget,
@@ -254,6 +262,7 @@ export class DriveSimulation extends xb.Script {
     timeOfDay: timeHoursToPresetMode(DEFAULT_START_TIME_HOURS),
     hillVisibility: 'auto',
     autopilot: false,
+    vehicleId: 'suv',
   };
   private phase: GamePhase = 'title';
   private cameraMode: CameraMode = 'chase';
@@ -267,6 +276,7 @@ export class DriveSimulation extends xb.Script {
   private autoCalModeLabel: AutonomyModeLabel | null = null;
   private autoCalApplied = false;
   private lastCollisionToastMs = -10000;
+  private roadsideSession = createRoadsideSession();
   private lastAnalyticsCollisionMs = -10000;
   private totalCollisionCount = 0;
   private drivingClashes: Array<{ kind: string; severity: number }> = [];
@@ -409,7 +419,7 @@ export class DriveSimulation extends xb.Script {
     this.add(this.playerCar.group);
     this.add(this.routeDebugView.group);
 
-    this.cockpit = createPlayerCockpit(this.mats, this.isSoftwareGl);
+    this.cockpit = createPlayerCockpit(this.mats, this.isSoftwareGl, this.config.vehicleId);
     this.playerCar.group.add(this.cockpit.group);
 
     const searchParams = new URLSearchParams(window.location.search);
@@ -418,6 +428,12 @@ export class DriveSimulation extends xb.Script {
       this.cameraMode = camParam;
     } else {
       this.cameraMode = 'cockpit';
+    }
+    const vehicleParam = searchParams.get('vehicle');
+    if (vehicleParam && VEHICLE_IDS.includes(vehicleParam as PlayerVehicleId)) {
+      this.config.vehicleId = vehicleParam as PlayerVehicleId;
+      this.playerCar.setVehicle(this.config.vehicleId);
+      this.rebuildPlayerCockpit(this.config.vehicleId);
     }
 
     this.playerState = createInitialPlayerState(this.network);
@@ -484,6 +500,14 @@ export class DriveSimulation extends xb.Script {
 
     this.hud = new GameHud(this.network, {
       onStartDrive: () => this.startDrive(),
+      onSelectVehicle: (id) => {
+        this.config.vehicleId = id;
+        this.playerCar.setVehicle(id);
+        this.rebuildPlayerCockpit(id);
+        if (this.playerCar.bikeRider) {
+          this.playerCar.bikeRider.visible = this.cameraMode !== 'cockpit';
+        }
+      },
       onResume: () => this.resumeDrive(),
       onPause: () => this.pauseDrive(),
       onRestart: () => this.restartDrive(),
@@ -643,8 +667,8 @@ export class DriveSimulation extends xb.Script {
         this.hud.showToast('Murthal 12s Recovery Pit Stop — Cognitive Alertness Restored');
         return this.routeMathState;
       },
-      onSetPanRoute: (startId, endId, targetMinutes, autoStart) =>
-        this.setActivePanRoute(startId, endId, targetMinutes, autoStart),
+      onSetPanRoute: (startId, endId, targetMinutes, autoStart, route) =>
+        this.setActivePanRoute(startId, endId, targetMinutes, autoStart, route),
       onGetPanRouteInfo: () => ({
         startId: this.activePanStartId,
         endId: this.activePanEndId,
@@ -2492,6 +2516,7 @@ export class DriveSimulation extends xb.Script {
   }
 
   private restartDrive(): void {
+    this.roadsideSession = createRoadsideSession();
     this.sound.unlock();
     this.handleClearInputs();
     this.resetAutoCalibration();
@@ -3137,6 +3162,23 @@ export class DriveSimulation extends xb.Script {
         traffic: this.trafficStates,
       }
     );
+    const road = this.network.getSegment(this.playerState.segmentId);
+    const roadSample = this.network.sampleAtS(road.id, this.playerState.s);
+    const atStop = road.features.some((feature) =>
+      (feature.kind === 'dhaba' || feature.kind === 'rest_stop') &&
+      Math.abs(feature.t * road.worldLength - this.playerState.s) < 16
+    );
+    if (stepPitService(this.roadsideSession, atStop, this.playerState.speedKmh, rawDt)) {
+      this.playerState.fuelUsedLiters = 0;
+      this.playerState.brakeTempC = 35;
+      this.hud.showToast('Dhaba service complete · tank refilled · brakes cooled');
+    }
+    const trafficProximity = this.trafficStates.filter((car) => car.segmentId === road.id).map((car) => {
+      const delta = car.worldPosition.clone().sub(this.playerState.worldPosition);
+      return { id: car.id, longitudinalM: delta.dot(roadSample.tangent), lateralM: delta.dot(roadSample.right) };
+    });
+    const bonus = stepNearMiss(this.roadsideSession, trafficProximity, this.playerState.speedKmh, Boolean(stepRes.collision?.collided), nowMs);
+    if (bonus) this.hud.showToast(`Close pass +${bonus} · ${this.roadsideSession.nearMisses} clean passes`);
     if (stepRes.collision?.collided) {
       this.sound.playCollisionScrape(stepRes.collision.impactIntensity);
       if (nowMs - this.lastAnalyticsCollisionMs > 900) {
@@ -3319,7 +3361,7 @@ export class DriveSimulation extends xb.Script {
     } else if (stepRes.hitBounceName) {
       this.sound.playBump(false);
     } else if (stepRes.hitDhabaOrStopName) {
-      this.hud.showToast(`Passing ${stepRes.hitDhabaOrStopName}`);
+      this.hud.showToast(`${stepRes.hitDhabaOrStopName} · stop here for fuel and brake cooling`);
     } else if (stepRes.enteredSegmentName) {
       this.hud.showToast(`Entering ${stepRes.enteredSegmentName}`);
     } else if (
@@ -3674,9 +3716,13 @@ export class DriveSimulation extends xb.Script {
           Boolean(this.currentMicroClimate && this.currentMicroClimate.visibilityMeters <= 480)) ||
         (this.config.weatherMode === 'live' &&
           Boolean(this.liveWeatherOverride && this.liveWeatherOverride.mistBandStrength > 0.5));
+      const effectiveCameraMode = this.trafficCamActive ? 'chase' : this.cameraMode;
+      if (this.playerCar.bikeRider) {
+        this.playerCar.bikeRider.visible = effectiveCameraMode !== 'cockpit';
+      }
       updatePlayerCockpit(
         this.cockpit,
-        this.trafficCamActive ? 'chase' : this.cameraMode,
+        effectiveCameraMode,
         xb.core.renderer as THREE.WebGLRenderer,
         xb.core.scene,
         this.playerCar.group,
@@ -3768,8 +3814,17 @@ export class DriveSimulation extends xb.Script {
     } else {
       // RHD driver eye framed over slim hood cowl with clear forward road horizon
       const camCfg = COCKPIT_VISUAL_CONFIG.camera;
-      _camOffset.set(camCfg.offset.x, camCfg.offset.y, camCfg.offset.z);
-      _lookOffset.set(camCfg.lookAt.x, camCfg.lookAt.y, camCfg.lookAt.z);
+      const cockpitProfile = getVehicleCockpitProfile(this.config.vehicleId);
+      _camOffset.set(
+        camCfg.offset.x + cockpitProfile.cameraX,
+        camCfg.offset.y + cockpitProfile.cameraY,
+        camCfg.offset.z + cockpitProfile.cameraZ
+      );
+      _lookOffset.set(
+        camCfg.lookAt.x + cockpitProfile.cameraX,
+        camCfg.lookAt.y + cockpitProfile.cameraY * 0.5,
+        camCfg.lookAt.z
+      );
       if (Math.abs(this.cameraLookYaw) > 0.001 || Math.abs(this.cameraLookPitch) > 0.001) {
         _lookDirVec.copy(_lookOffset).sub(_camOffset);
         _lookEuler.set(this.cameraLookPitch, this.cameraLookYaw, 0, 'YXZ');
@@ -3876,6 +3931,14 @@ export class DriveSimulation extends xb.Script {
     this.sound?.dispose();
     this.worldEnv?.dispose();
     this.mats?.dispose();
+  }
+
+  private rebuildPlayerCockpit(vehicleId: PlayerVehicleId): void {
+    if (!this.cockpit) return;
+    this.playerCar.group.remove(this.cockpit.group);
+    this.cockpit.dispose();
+    this.cockpit = createPlayerCockpit(this.mats, this.isSoftwareGl, vehicleId);
+    this.playerCar.group.add(this.cockpit.group);
   }
 
   private getCoordsSnapshot(): WorldCoordinateSnapshot {
@@ -4404,9 +4467,11 @@ export class DriveSimulation extends xb.Script {
     startId: string,
     endId: string,
     targetMinutes = 7,
-    autoStart = false
+    autoStart = false,
+    route?: GeographicRoute
   ): CustomPanRoutePlan {
-    const plan = computePanRouteSummary(startId, endId, targetMinutes);
+    const basePlan = computePanRouteSummary(startId, endId, targetMinutes);
+    const plan = route ? applyGeographicRoute(basePlan, route) : basePlan;
     this.activePanStartId = plan.start.id;
     this.activePanEndId = plan.end.id;
     this.activePanMinutes = plan.targetMinutes;

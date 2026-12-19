@@ -17,6 +17,7 @@ import {
 import {
   getPanRouteCityPath,
   interpolatePanRouteAtU,
+  panRegionalElevationM,
   type CustomPanRoutePlan,
   type PanCity,
   type PanInterpolatedSample,
@@ -126,6 +127,7 @@ export interface RoadSegmentDef {
   speedLimitKmh: number;
   /** World speed multiplier calibrating leg pacing to ~5-6 min variable-scale journey */
   simSpeedScale?: number;
+  geoPoints?: import('./geographicRoute').GeoPoint[];
   streetLightStyle?: StreetLightStyle;
   surfaceVariant?: 'expressway' | 'gt_road' | 'urban' | 'hill' | 'loop_ramp' | 'exit_slip';
   bankAngle?: number;
@@ -2865,6 +2867,7 @@ export class RouteNetwork {
     for (const def of sourceDefs) {
       const vecs = def.points.map(([x, y, z]) => new THREE.Vector3(x, y, z));
       const curve = new THREE.CatmullRomCurve3(vecs, false, 'catmullrom', 0.45);
+      if (vecs.length > 100) curve.arcLengthDivisions = vecs.length * 2;
       const worldLength = curve.getLength();
       const sampleCount = Math.max(48, Math.ceil(worldLength / 10));
       const samples: SampledPoint[] = [];
@@ -3020,7 +3023,17 @@ export class RouteNetwork {
       return interpolatePanRouteAtU(plan.alternateFrom, plan.alternateEnd, t);
     }
     const u = this.getPanProgressAt(segmentId, t);
-    return interpolatePanRouteAtU(plan.start, plan.end, u);
+    const sample = interpolatePanRouteAtU(plan.start, plan.end, u);
+    const points = this.segments.get(segmentId)?.geoPoints;
+    if (points && points.length > 1) {
+      const f = Math.max(0, Math.min(1, t)) * (points.length - 1);
+      const i = Math.min(points.length - 2, Math.floor(f));
+      const a = points[i], b = points[i + 1], v = f - i;
+      sample.lat = a.lat + (b.lat - a.lat) * v;
+      sample.lon = a.lon + (b.lon - a.lon) * v;
+      if (a.elevationM != null && b.elevationM != null) sample.elevationM = a.elevationM + (b.elevationM - a.elevationM) * v;
+    }
+    return sample;
   }
 
   getSegment(id: string): RoadSegmentRuntime {
@@ -3425,14 +3438,25 @@ export class RouteNetwork {
       }
       const smp = interpolatePanRouteAtU(plan.start, plan.end, bestU);
       const roadWorldY = Math.max(0, (smp.elevationM - 252) * 0.14);
-      return samplePanTerrainHeightM(
+      // Real regional elevation field from the surveyed city dataset: the terrain
+      // massif around the road reflects actual North India topography, not just the
+      // corridor's own height.
+      const regionalWorldY = Math.max(0, (panRegionalElevationM(x, z) - 252) * 0.14);
+      const mountainY = samplePanTerrainHeightM(
         x,
         z,
-        roadWorldY,
+        regionalWorldY,
         smp.biomeWeights.aravalli_desert,
         smp.biomeWeights.high_himalaya,
         smp.biomeWeights.shivalik_foothills
       );
+      // Relief ramps up with distance from the carriageway so jagged cut slopes
+      // and ridges frame the highway instead of burying it under the mesh.
+      const distToRoad = Number.isFinite(bestD2) ? Math.sqrt(bestD2) : 640;
+      const t = Math.max(0, Math.min(1, (distToRoad - 34) / 430));
+      const reliefBlend = t * t * (3 - 2 * t);
+      const nearRoadY = roadWorldY - 0.35;
+      return Math.max(0, nearRoadY + (mountainY - nearRoadY) * (0.02 + 0.98 * reliefBlend));
     }
     return terrainElevationPunjabHimachal(x, z);
   }

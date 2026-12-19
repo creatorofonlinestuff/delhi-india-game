@@ -11,6 +11,8 @@ import {
   getRouteStateAtDistance,
   hermiteStep,
   interpolatePanRouteAtU,
+  panRegionalElevationM,
+  panWorldToApproxGeo,
 } from './panNorthIndiaRoute';
 import { RouteNetwork } from './routeGraph';
 import {
@@ -252,6 +254,28 @@ test('custom RouteNetwork builds continuous 4-leg route, drives physics, and tri
   }
   assert.equal(player.arrivedAtDestination, true);
   assert.equal(player.destinationReached, 'pan_custom');
+});
+
+test('panRegionalElevationM rebuilds the real North India elevation field from surveyed city data', () => {
+  const cityField = (id: string) => {
+    const c = getPanCityById(id);
+    return panRegionalElevationM((c.lon - 77.0) * 3000, (30.0 - c.lat) * 800);
+  };
+  for (const id of ['delhi', 'chandigarh', 'shimla', 'leh']) {
+    const c = getPanCityById(id);
+    assert.ok(
+      Math.abs(cityField(id) - c.elevation_m) < 90,
+      `${id} field ${cityField(id).toFixed(0)}m should track surveyed ${c.elevation_m}m`
+    );
+  }
+  assert.ok(cityField('leh') > cityField('shimla'));
+  assert.ok(cityField('shimla') > cityField('chandigarh'));
+  assert.ok(cityField('chandigarh') > cityField('delhi'));
+
+  const jaipur = getPanCityById('jaipur');
+  const geo = panWorldToApproxGeo((jaipur.lon - 77.0) * 3000, (30.0 - jaipur.lat) * 800);
+  assert.ok(Math.abs(geo.lat - jaipur.lat) < 1e-6);
+  assert.ok(Math.abs(geo.lon - jaipur.lon) < 1e-6);
 });
 
 test('samplePanTerrainHeightM & samplePanTerrainNormal compute finite multivariable heights and unit normals', () => {

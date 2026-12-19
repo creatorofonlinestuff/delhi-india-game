@@ -24,6 +24,7 @@ import {
   classifyBiomeAt,
   computeBiomeLayerWeightsFromMix,
   computeTerrainLayerWeights,
+  getBiomeFloraProfile,
 } from './biomes';
 import {
   getPanRouteCityPath,
@@ -1254,14 +1255,15 @@ export function buildWorldEnvironment(
 
     if (bestD2 < 115 * 115 && weightTotal > 0) {
       const d = Math.sqrt(bestD2);
-      const strictClearM = Math.max(26, bestHalfW + 16);
+      // Keep a narrow safe shelf at the asphalt edge only: real mountain roads
+      // have steep cut slopes rising within a few metres, not a 115 m flat pad.
+      const strictClearM = Math.max(12, bestHalfW + 6);
       const roadFloorY = bestRoadY - 1.75;
       if (d < strictClearM) return roadFloorY;
       const blendedRoadY = weightedSumY / weightTotal;
-      const u = (d - strictClearM) / (115 - strictClearM);
+      const u = Math.max(0, Math.min(1, (d - strictClearM) / 55));
       const smooth = u * u * (3 - 2 * u);
-      const safeNatY = Math.min(natY, bestRoadY - 1.45 + u * 26);
-      return blendedRoadY * (1 - smooth) + safeNatY * smooth;
+      return blendedRoadY * (1 - smooth) + natY * smooth;
     }
 
     return natY;
@@ -1407,6 +1409,7 @@ export function buildWorldEnvironment(
     mat: THREE.Material
   ) => {
     const pos: number[] = [];
+    const col: number[] = [];
     const idx: number[] = [];
     const segs = Math.max(segments, 180);
     for (let i = 0; i <= segs; i++) {
@@ -1416,12 +1419,20 @@ export function buildWorldEnvironment(
       const n1 = 0.5 + 0.5 * fbmNoise2D(u * 5.6 + seedPhase, seedPhase * 2.7, 4);
       const n2 = 0.5 + 0.5 * fbmNoise2D(u * 13.4 - seedPhase * 1.3, seedPhase * 5.1, 3);
       const n3 = 0.5 + 0.5 * fbmNoise2D(u * 27.2 + seedPhase * 2.2, seedPhase * 8.3, 2);
-      const profile = THREE.MathUtils.smoothstep(0.16 + n1 * 0.54 + n2 * 0.22 + n3 * 0.08, 0.12, 0.94);
+      // Sharp needle spires break the silhouette into true jagged Himalayan crests.
+      const spire = Math.pow(Math.abs(Math.sin(u * Math.PI * 19 + seedPhase * 4.1)), 7) * 0.16;
+      const profile = THREE.MathUtils.smoothstep(
+        0.14 + n1 * 0.54 + n2 * 0.22 + n3 * 0.08 + spire,
+        0.12,
+        0.94
+      );
       const ridgeH =
         baseHeight *
         (0.3 + 0.7 * profile) *
         (0.26 + 0.74 * Math.pow(env, 0.72));
       pos.push(x, -40, 0, x, ridgeH, 0);
+      // Dark shadowed valley base -> fully lit crest (multiplied by the material tint).
+      col.push(0.4, 0.42, 0.45, 1, 1, 1);
       if (i < segs) {
         const a = i * 2;
         idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
@@ -1429,10 +1440,71 @@ export function buildWorldEnvironment(
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
     geometriesToDispose.push(g);
     return new THREE.Mesh(g, mat);
+  };
+
+  // Camera-anchored 360° jagged horizon panorama (pan-North routes). Each ring is a
+  // closed silhouette wall with a vertical atmosphere gradient and snow-capped crests,
+  // so distant ranges read clearly no matter the heading or the camera far plane.
+  const buildHorizonRing = (
+    radius: number,
+    baseHeight: number,
+    crestHeight: number,
+    seed: number,
+    segments: number,
+    baseColorHex: number,
+    crestColorHex: number,
+    snowColorHex: number,
+    snowlineFrac: number,
+    mat: THREE.Material
+  ): THREE.Mesh => {
+    const segs = Math.max(96, segments);
+    const pos: number[] = [];
+    const col: number[] = [];
+    const idx: number[] = [];
+    const base = new THREE.Color(baseColorHex);
+    const crest = new THREE.Color(crestColorHex);
+    const snow = new THREE.Color(snowColorHex);
+    const top = new THREE.Color();
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ux = Math.cos(a);
+      const uz = Math.sin(a);
+      const n1 = 0.5 + 0.5 * fbmNoise2D(ux * 3.1 + seed * 7.1, uz * 3.1 - seed * 2.3, 4);
+      const n2 = 0.5 + 0.5 * fbmNoise2D(ux * 8.7 - seed * 3.3, uz * 8.7 + seed * 5.1, 3);
+      const n3 = 0.5 + 0.5 * fbmNoise2D(ux * 19.4 + seed * 2.2, uz * 19.4 - seed * 1.7, 2);
+      const profile = THREE.MathUtils.clamp(n1 * 0.55 + n2 * 0.28 + n3 * 0.17, 0, 1);
+      const spire = Math.pow(Math.abs(Math.sin(a * 7 + seed * 3.1)), 8) * 0.18;
+      const hFrac = Math.min(1.15, 0.24 + 0.76 * Math.pow(profile, 1.18) + spire);
+      const topY = baseHeight + crestHeight * hFrac;
+      const x = ux * radius;
+      const z = uz * radius;
+      pos.push(x, -160, z, x, topY, z);
+      col.push(base.r, base.g, base.b);
+      const snowMix = THREE.MathUtils.clamp(
+        (hFrac - snowlineFrac) / Math.max(0.05, 1 - snowlineFrac),
+        0,
+        1
+      );
+      top.copy(crest).lerp(snow, snowMix);
+      col.push(top.r, top.g, top.b);
+      if (i < segs) {
+        const k = i * 2;
+        idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    geometriesToDispose.push(g);
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.frustumCulled = false;
+    return mesh;
   };
 
   const frontRidgeMat = new THREE.MeshStandardMaterial({
@@ -1440,6 +1512,7 @@ export function buildWorldEnvironment(
     roughness: 0.88,
     metalness: 0.02,
     side: THREE.DoubleSide,
+    vertexColors: true,
     fog: false,
   });
   const midBrownRidgeMat = new THREE.MeshStandardMaterial({
@@ -1447,6 +1520,7 @@ export function buildWorldEnvironment(
     roughness: 0.9,
     metalness: 0.02,
     side: THREE.DoubleSide,
+    vertexColors: true,
     fog: false,
   });
   const oliveCrestRidgeMat = new THREE.MeshStandardMaterial({
@@ -1454,6 +1528,7 @@ export function buildWorldEnvironment(
     roughness: 0.88,
     metalness: 0.02,
     side: THREE.DoubleSide,
+    vertexColors: true,
     fog: false,
   });
   const farRidgeMat = new THREE.MeshStandardMaterial({
@@ -1461,6 +1536,7 @@ export function buildWorldEnvironment(
     roughness: 0.86,
     metalness: 0.02,
     side: THREE.DoubleSide,
+    vertexColors: true,
     fog: false,
   });
   materialsToDispose.push(frontRidgeMat, midBrownRidgeMat, oliveCrestRidgeMat, farRidgeMat);
@@ -1574,6 +1650,70 @@ export function buildWorldEnvironment(
   group.add(valleyLightsPoints);
 
   group.add(farMountainGroup);
+
+  // 4b. Pan-North India 360° jagged horizon panorama, anchored to the camera each
+  // frame so distant Himalayan silhouettes are never clipped by the far plane.
+  const panHorizonMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+  materialsToDispose.push(panHorizonMat);
+  const panHorizonGroup = new THREE.Group();
+  panHorizonGroup.name = 'PanHorizonRidgePanorama';
+  panHorizonGroup.visible = false;
+  panHorizonGroup.renderOrder = -1;
+  group.add(panHorizonGroup);
+  {
+    const elevNorm =
+      isCustomPan && panPlan
+        ? THREE.MathUtils.clamp(panPlan.peakElevationM / 3500, 0.12, 1)
+        : 0.55;
+    const radiusBase = isSoftwareGl ? 560 : 1250;
+    const reliefScale = isSoftwareGl ? 0.52 : 1;
+    panHorizonGroup.add(
+      buildHorizonRing(
+        radiusBase,
+        38 * reliefScale,
+        (118 + 150 * elevNorm) * reliefScale,
+        0.7,
+        240,
+        0x2c473a,
+        0x466a52,
+        0xcfe0d6,
+        1.02,
+        panHorizonMat
+      )
+    );
+    panHorizonGroup.add(
+      buildHorizonRing(
+        radiusBase * 1.24,
+        54 * reliefScale,
+        (168 + 230 * elevNorm) * reliefScale,
+        1.9,
+        220,
+        0x3f5964,
+        0x6d8794,
+        0xdde8f1,
+        0.7,
+        panHorizonMat
+      )
+    );
+    panHorizonGroup.add(
+      buildHorizonRing(
+        radiusBase * 1.52,
+        72 * reliefScale,
+        (232 + 320 * elevNorm) * reliefScale,
+        3.1,
+        200,
+        0x6e8798,
+        0xa3b8c8,
+        0xeef5fc,
+        0.45,
+        panHorizonMat
+      )
+    );
+  }
 
   // 5. Winding Mountain Stream in Kasauli Gorge (canonical route)
   if (!isCustomPan) {
@@ -3757,7 +3897,7 @@ export function buildWorldEnvironment(
             ? 7.2
             : 5.2
           : isChd
-            ? 7.0
+            ? 18.0
             : isGtOrSaha
               ? 28
               : 50;
@@ -3817,6 +3957,7 @@ export function buildWorldEnvironment(
           | 'ashoka'
           | 'pink_blossom' = 'broad';
         let spreadXZ = 1.0;
+        let thinAlpine = false;
 
         if (isCustomPan && panSmp) {
           const bw = panSmp.biomeWeights;
@@ -3825,7 +3966,10 @@ export function buildWorldEnvironment(
           const isFoothill = bw.shivalik_foothills >= 0.36 && !isAlpine;
           const isUrban = bw.urban >= 0.45 && !isAlpine;
           if (isAlpine) {
-            species = tRand() > 0.22 ? 'pine' : 'broad';
+            // Real timberline: above ~3,200 m conifers give way to sparse alpine scrub.
+            const aboveTimberline = panSmp.elevationM >= 3200;
+            if (aboveTimberline && tRand() < 0.72) thinAlpine = true;
+            species = aboveTimberline ? 'broad' : tRand() > 0.22 ? 'pine' : 'broad';
           } else if (isDesert) {
             species = tRand() > 0.35 ? 'kikar' : 'broad';
           } else if (isFoothill) {
@@ -3833,7 +3977,7 @@ export function buildWorldEnvironment(
             spreadXZ = 1.15;
           } else if (isUrban) {
             const ur = tRand();
-            species = ur > 0.7 ? 'pink_blossom' : ur > 0.42 ? 'ashoka' : 'broad';
+            species = ur > 0.96 ? 'pink_blossom' : ur > 0.54 ? 'ashoka' : 'broad';
           } else {
             species = tRand() > 0.45 ? 'eucalyptus' : tRand() > 0.2 ? 'kikar' : 'broad';
           }
@@ -3879,11 +4023,23 @@ export function buildWorldEnvironment(
           species = tRand() > 0.25 ? 'broad' : 'eucalyptus';
           spreadXZ = 1.15;
         } else if (isHill) {
-          if (allowPineHere) {
-            species = tRand() > 0.22 ? 'pine' : 'broad';
-          } else {
+          // Species mix follows the biome's real elevation-zoned flora profile
+          // instead of a single hard-coded pine/broadleaf coin flip.
+          const hillBiome = classifyBiomeAt(tx, tz, ty);
+          const flora = getBiomeFloraProfile(hillBiome, elevationHereM);
+          const pineShare = flora.speciesWeights.reduce(
+            (sum, w) =>
+              sum +
+              (w.species === 'chir_pine' || w.species === 'deodar' ? w.weight : 0),
+            0
+          );
+          if (allowPineHere && tRand() < pineShare) {
+            species = 'pine';
+          } else if (elevationHereM < 800) {
             // Lower Pinjore / Parwanoo foothills (< 800m): tropical broadleaf & Acacia transitions
             species = tRand() > 0.35 ? 'broad' : 'kikar';
+          } else {
+            species = 'broad';
           }
 
           // Add Shivalik understory oak/fern/rhododendron shrubs + jagged cliff rock boulders near verge
@@ -3920,16 +4076,16 @@ export function buildWorldEnvironment(
         } else if (isChd) {
           // Chandigarh Sector avenues: lush Banyan/Peepal (wide spreading crowns), Ashoka columns, Amaltas & Pink Blossom — ZERO pines
           const r = tRand();
-          if (r > 0.72) {
+          if (r > 0.96) {
             species = 'pink_blossom';
-          } else if (r > 0.48) {
+          } else if (r > 0.70) {
             species = 'amaltas';
           } else if (r > 0.28) {
             species = 'ashoka';
             spreadXZ = 0.68;
           } else {
             species = 'broad'; // Banyan & Peepal broad canopy
-            spreadXZ = 1.42;
+            spreadXZ = 0.95;
           }
         } else if (isGtOrSaha) {
           species = tRand() > 0.42 ? 'eucalyptus' : tRand() > 0.2 ? 'kikar' : 'broad';
@@ -3939,12 +4095,13 @@ export function buildWorldEnvironment(
         }
 
         // Chandigarh avenue trees arch gently inward with municipal whitewashed trunks
-        const archAmt = isChd ? 0.30 : 0;
+        const archAmt = isChd ? 0.07 : 0;
+        if (thinAlpine) continue;
         treeSamples.push({
           x: tx,
           y: ty,
           z: tz,
-          scale: (isHill || isUk || (panMidSample && panMidSample.elevationM > 800) ? 1.18 : 0.92) + tRand() * (isHill ? 0.92 : 0.58),
+          scale: (isHill || isUk || (panMidSample && panMidSample.elevationM > 800) ? 1.05 : 0.72) + tRand() * (isHill ? 0.75 : 0.38),
           spreadXZ,
           species,
           leanX: isChd ? -pt.right.x * side * archAmt : 0,
@@ -3994,6 +4151,7 @@ export function buildWorldEnvironment(
     const panLandmarkGroup = new THREE.Group();
     panLandmarkGroup.name = 'PanStateLandmarks';
     const panPathCities = getPanRouteCityPath(panPlan.start, panPlan.end);
+    const placedGeographicLandmarks = new Set<string>();
     let lmSeed = 9187;
     const lmRand = () => {
       lmSeed = (lmSeed * 16807) % 2147483647;
@@ -4021,7 +4179,25 @@ export function buildWorldEnvironment(
         }
         const kinds = getCityLandmarkKinds(nearestCity);
         if (kinds.length === 0) continue;
-        const kind: StateLandmarkKind = kinds[(i + seg.id.length) % kinds.length];
+        if (panPlan.geographicSource && haversineKm(nearestCity.lat, nearestCity.lon, smp.lat, smp.lon) > 15) continue;
+        const iconic = [
+          'india_gate',
+          'golden_temple',
+          'hawa_mahal',
+          'shimla_church',
+          'taj_mahal',
+          'qutub_minar',
+          'lotus_temple',
+          'hadimba_temple',
+          'naina_lake',
+          'lakshman_jhula',
+        ];
+        const nearCity = haversineKm(nearestCity.lat, nearestCity.lon, smp.lat, smp.lon) <= 15;
+        const choices = kinds.filter(k => !iconic.includes(k));
+        const kind: StateLandmarkKind = nearCity && iconic.includes(kinds[0])
+          ? kinds[0] : (choices.length ? choices[(i + seg.id.length) % choices.length] : kinds[0]);
+        const landmarkKey = `${nearestCity.id}:${kind}`;
+        if ((panPlan.geographicSource || iconic.includes(kind)) && placedGeographicLandmarks.has(landmarkKey)) continue;
         const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
         let dist: number;
         let scale: number;
@@ -4058,6 +4234,24 @@ export function buildWorldEnvironment(
         } else if (kind === 'stupa') {
           dist = seg.width * 0.5 + 20 + lmRand() * 14;
           scale = 1.15 + lmRand() * 0.5;
+        } else if (kind === 'taj_mahal') {
+          dist = 190 + lmRand() * 70;
+          scale = 1.7 + lmRand() * 0.55;
+        } else if (kind === 'qutub_minar') {
+          dist = 170 + lmRand() * 70;
+          scale = 1.5 + lmRand() * 0.45;
+        } else if (kind === 'lotus_temple') {
+          dist = 170 + lmRand() * 80;
+          scale = 1.35 + lmRand() * 0.4;
+        } else if (kind === 'hadimba_temple') {
+          dist = seg.width * 0.5 + 24 + lmRand() * 16;
+          scale = 1.25 + lmRand() * 0.4;
+        } else if (kind === 'naina_lake') {
+          dist = 210 + lmRand() * 90;
+          scale = 1.55 + lmRand() * 0.45;
+        } else if (kind === 'lakshman_jhula') {
+          dist = 130 + lmRand() * 70;
+          scale = 1.2 + lmRand() * 0.35;
         } else {
           dist = seg.width * 0.5 + 18 + lmRand() * 16;
           scale = 0.95 + lmRand() * 0.3;
@@ -4073,6 +4267,7 @@ export function buildWorldEnvironment(
           obj.rotation.y = Math.atan2(-side * pt.right.x, -side * pt.right.z);
         }
         panLandmarkGroup.add(obj);
+        if (panPlan.geographicSource || iconic.includes(kind)) placedGeographicLandmarks.add(landmarkKey);
       }
     }
     group.add(panLandmarkGroup);
@@ -4790,6 +4985,7 @@ export function buildWorldEnvironment(
   scene.add(group);
 
   let animTime = 0;
+  let horizonEnabled = true;
 
   return {
     group,
@@ -4956,7 +5152,13 @@ export function buildWorldEnvironment(
       } else {
         ambalaZirakpurShivalikVista.visible = false;
       }
-      if (pooledLightTargetIntensity > 0 && whiteLampPositions.length > 0) {
+      // Distant jagged Himalayan backdrop: always around the player on pan
+      // routes, and on the canonical route once the drive climbs into the hills.
+      const showHorizon = horizonEnabled && (isCustomPan || playerPos.y > 55);
+      panHorizonGroup.visible = showHorizon;
+      if (showHorizon) {
+        panHorizonGroup.position.set(playerPos.x, playerPos.y * 0.45 - 6, playerPos.z);
+      }      if (pooledLightTargetIntensity > 0 && whiteLampPositions.length > 0) {
         let idx0 = -1;
         let idx1 = -1;
         let idx2 = -1;
@@ -5113,6 +5315,7 @@ export function buildWorldEnvironment(
       }
     },
     setSceneryVisible: (visible: boolean) => {
+      horizonEnabled = visible;
       for (const child of group.children) {
         if (!atmosphereObjects.has(child)) {
           child.visible = visible;

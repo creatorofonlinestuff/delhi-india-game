@@ -89,3 +89,35 @@ export function computeWindshieldMistOpacity(
   }
   return Math.min(0.16, (0.025 + dewBoost) * clearScale);
 }
+
+export interface AnalogGaugeFractions {
+  speed: number;
+  tach: number;
+  fuel: number;
+}
+
+/**
+ * Normalized 0..1 needle positions for the physical cockpit gauges. Speed maps
+ * 0..160 km/h, the tach sweeps through six virtual gears, and fuel slowly drains
+ * with odometer distance so a long North India run visibly empties the tank.
+ */
+export function computeAnalogGaugeFractions(
+  speedKmh: number,
+  odometerKm: number
+): AnalogGaugeFractions {
+  const absSpeed = Math.abs(speedKmh);
+  const speed = Math.min(1, Math.max(0, absSpeed / 160));
+  const gearStep = (absSpeed % 36) / 36;
+  const tach = Math.min(1, Math.max(0.16, 0.28 + gearStep * 0.56 + (absSpeed / 180) * 0.2));
+  const fuel = Math.min(1, Math.max(0.08, 1 - Math.max(0, odometerKm) / 520));
+  return { speed, tach, fuel };
+}
+
+/**
+ * Z-rotation for a gauge needle authored pointing +Y. The face sweep runs 270°
+ * from lower-left (0) over the top to lower-right (1).
+ */
+export function analogNeedleAngleRad(fraction: number): number {
+  const f = Math.min(1, Math.max(0, fraction));
+  return -(1.25 + 1.5 * f) * Math.PI;
+}

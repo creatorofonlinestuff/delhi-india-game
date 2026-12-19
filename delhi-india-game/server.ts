@@ -1,6 +1,7 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
@@ -19,9 +20,16 @@ import {
 import { askModel, hasConfiguredModelProvider, ModelRouterError } from './src/server/askModel.ts';
 import { analyzeDrivingSession } from './src/server/analyticsBridge.ts';
 import type { DrivingAnalyticsInput } from './src/server/analyticsBridge.ts';
+import { isGeoPoint, resampleGeoRoute, type GeoPoint } from './src/world/geographicRoute.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load server settings before initializing providers. Existing process values win.
+for (const name of ['.env.local', '.env']) {
+  const envPath = path.join(__dirname, name);
+  if (existsSync(envPath)) process.loadEnvFile(envPath);
+}
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -76,7 +84,7 @@ function getLiveApiClient(): GoogleGenAI | null {
 
 const liveAi = getLiveApiClient();
 
-async function startServer() {
+export async function createApp() {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
 
@@ -103,6 +111,68 @@ async function startServer() {
   app.post('/api/analytics/drive', async (req: Request, res: Response) => {
     const input = (req.body || {}) as DrivingAnalyticsInput;
     res.json(await analyzeDrivingSession(input));
+  });
+
+  app.get('/api/places/media', async (req: Request, res: Response) => {
+    const city = String(req.query.city ?? '').slice(0, 80).replace(/[^a-zA-Z .-]/g, '').trim();
+    const kind = req.query.kind === 'video' ? 'video' : 'bitmap';
+    if (!city) { res.status(400).json({ error: 'City required' }); return; }
+    try {
+      const query = new URLSearchParams({ action: 'query', format: 'json', generator: 'search',
+        gsrsearch: `${city} India filetype:${kind}`, gsrnamespace: '6', gsrlimit: '8',
+        prop: 'imageinfo', iiprop: 'url|mime|extmetadata', iiurlwidth: '640' });
+      const response = await fetch(`https://commons.wikimedia.org/w/api.php?${query}`, { signal: AbortSignal.timeout(6000),
+        headers: { 'User-Agent': 'NorthIndiaDrive/1.0 (city media preview)' } });
+      if (!response.ok) throw new Error('Media unavailable');
+      type Info = { url: string; thumburl?: string; descriptionurl: string; mime: string; extmetadata?: Record<string, { value: string }> };
+      const data = await response.json() as { query?: { pages?: Record<string, { title: string; imageinfo?: Info[] }> } };
+      const media = Object.values(data.query?.pages ?? {}).flatMap(page => {
+        const info = page.imageinfo?.[0];
+        const license = info?.extmetadata?.LicenseShortName?.value ?? '';
+        if (!info || !/^(CC BY(?:-SA)? [\d.]+|CC0|Public domain)$/i.test(license)) return [];
+        if (kind === 'video' ? !info.mime.startsWith('video/') : !info.mime.startsWith('image/')) return [];
+        return [{ title: page.title.replace(/^File:/, ''), url: kind === 'video' ? info.url : info.thumburl ?? info.url,
+          source: info.descriptionurl, license, author: (info.extmetadata?.Artist?.value ?? 'See source').replace(/<[^>]*>/g, '').slice(0, 180) }];
+      }).slice(0, 3);
+      res.json({ media });
+    } catch { res.status(503).json({ error: 'Wikimedia Commons unavailable' }); }
+  });
+
+  // OSM routing is optional; the offline planner remains available when services fail.
+  app.post('/api/maps/drivable-route', async (req: Request, res: Response) => {
+    const { origin, destination } = req.body ?? {};
+    if (!isGeoPoint(origin) || !isGeoPoint(destination)) {
+      res.status(400).json({ error: 'Valid origin and destination coordinates are required.' });
+      return;
+    }
+    try {
+      const base = process.env.OSRM_BASE_URL?.trim() || 'https://router.project-osrm.org';
+      const coords = `${origin.lon},${origin.lat};${destination.lon},${destination.lat}`;
+      const response = await fetch(`${base}/route/v1/driving/${coords}?overview=full&geometries=geojson`, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('Routing unavailable');
+      const data = await response.json() as { code?: string; routes?: Array<{ distance: number; duration: number; geometry: { coordinates: number[][] } }> };
+      const route = data.routes?.[0];
+      if (data.code !== 'Ok' || !route || !Number.isFinite(route.distance) || route.distance <= 0) throw new Error('No route');
+      const raw: GeoPoint[] = route.geometry.coordinates.map(([lon, lat]) => ({ lat, lon })).filter(isGeoPoint);
+      if (raw.length < 2) throw new Error('No geometry');
+      const points = resampleGeoRoute(raw, Math.max(40, route.distance / 5999));
+      const elevationPoints = resampleGeoRoute(raw, Math.max(50, route.distance / 79));
+      try {
+        const query = new URLSearchParams({ latitude: elevationPoints.map(p => p.lat.toFixed(5)).join(','), longitude: elevationPoints.map(p => p.lon.toFixed(5)).join(',') });
+        const elevation = await fetch(`https://api.open-meteo.com/v1/elevation?${query}`, { signal: AbortSignal.timeout(4000) });
+        if (elevation.ok) {
+          const heights = (await elevation.json() as { elevation?: number[] }).elevation;
+          if (heights?.length === elevationPoints.length && heights.every(Number.isFinite)) points.forEach((p, i) => {
+            const index = i / (points.length - 1) * (heights.length - 1);
+            const lo = Math.floor(index), hi = Math.min(heights.length - 1, lo + 1);
+            p.elevationM = heights[lo] + (heights[hi] - heights[lo]) * (index - lo);
+          });
+        }
+      } catch { /* routed geometry remains usable without elevation */ }
+      res.json({ points, distanceM: route.distance, durationS: route.duration, source: 'osrm' });
+    } catch {
+      res.status(503).json({ error: 'Open road routing is unavailable. The offline route remains available.' });
+    }
   });
 
   app.get('/api/weather/live', async (req: Request, res: Response) => {
@@ -693,16 +763,23 @@ export class ErrorOverlay extends HTMLElement {}
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.join(__dirname, 'dist');
+    const distCandidates = [path.join(process.cwd(), 'dist'), path.join(__dirname, 'dist')];
+    const distDir = distCandidates.find((p) => existsSync(p)) ?? distCandidates[1];
     app.use(express.static(distDir));
     app.get('*all', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`NCR-to-Kasauli server listening on http://0.0.0.0:${PORT}`);
-  });
+  return app;
+}
+
+async function startServer() {
+  const app = await createApp();
+
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`NCR-to-Kasauli server listening on http://localhost:${PORT} (bound 0.0.0.0)`);
+});
 
   const liveTranslateWss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (request, socket, head) => {
@@ -864,4 +941,6 @@ export class ErrorOverlay extends HTMLElement {}
   });
 }
 
-void startServer();
+// Local/self-hosted runtime boots the HTTP + WebSocket server; on Vercel the
+// Express app is exported through api/index.ts as a serverless function instead.
+if (!process.env.VERCEL) void startServer();

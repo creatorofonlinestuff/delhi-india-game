@@ -1452,14 +1452,14 @@ function makeBroadleafCutoutTexture(
   const palettes: Record<typeof variant, string[]> = {
     amaltas: ['#295322', '#35682b', '#447e34', '#56933f', '#1d3c18', '#689e48', '#d4a62a'],
     pink_blossom: [
-      '#ec4899',
-      '#f472b6',
-      '#fbcfe8',
-      '#db2777',
-      '#e11d74',
-      '#2d6a2d',
-      '#3f7c38',
-      '#f9a8d4',
+      '#9b6873',
+      '#b5828c',
+      '#c99da4',
+      '#755861',
+      '#53613b',
+      '#354c2b',
+      '#485c32',
+      '#ad7785',
     ],
     eucalyptus: ['#3b633c', '#4c7548', '#5e8859', '#70986a', '#2b4a2b'],
     kikar: ['#4d662e', '#5d7738', '#6f8942', '#3d5222', '#82994f'],
@@ -1468,7 +1468,7 @@ function makeBroadleafCutoutTexture(
     cypress: ['#16381c', '#1e4a24', '#285e2e', '#102914', '#337039'],
   };
   const colors = palettes[variant];
-  const leafCount = variant === 'cypress' ? 1400 : 1280;
+  const leafCount = variant === 'cypress' ? 3600 : 5200;
 
   for (let i = 0; i < leafCount; i++) {
     const u = rand();
@@ -1503,8 +1503,8 @@ function makeBroadleafCutoutTexture(
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(rand() * Math.PI * 2);
-    const rx = variant === 'eucalyptus' ? 6 + rand() * 8 : 8 + rand() * 14;
-    const ry = variant === 'eucalyptus' ? 16 + rand() * 16 : 6 + rand() * 10;
+    const rx = variant === 'eucalyptus' ? 2 + rand() * 3 : 2 + rand() * 5;
+    const ry = variant === 'eucalyptus' ? 6 + rand() * 6 : 2 + rand() * 3;
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -3223,7 +3223,8 @@ export function applyWeatherVisuals(
   const roadRoughGt = THREE.MathUtils.lerp(0.88, 0.27, wet);
   const roadRoughUrban = THREE.MathUtils.lerp(0.80, 0.22, wet);
   const roadRoughHill = THREE.MathUtils.lerp(0.84, 0.24, wet);
-  const roadMetal = THREE.MathUtils.lerp(0.05, 0.35, wet);
+  // Asphalt and water are dielectric surfaces; wetness primarily changes roughness.
+  const roadMetal = 0.015;
 
   mats.asphaltExpressway.roughness = roadRoughExpy;
   mats.asphaltExpressway.metalness = roadMetal;
@@ -3241,11 +3242,11 @@ export function applyWeatherVisuals(
   // Dynamic highway luminaire, white glow cones, retro-reflective signboards, cat's-eye & seasonal biome foliage tint
   const { lampBoost, coneOpacity, signGlow, presetMode: timeOfDay } = atmosphere;
   mats.lampLedCoolMat.emissiveIntensity = Math.max(1.4, lampBoost * 2.15);
-  mats.lampWhiteConeMat.visible = true;
-  mats.lampWhiteConeMat.opacity = Math.max(0.048, coneOpacity * 1.9);
+  mats.lampWhiteConeMat.visible = coneOpacity > 0.005;
+  mats.lampWhiteConeMat.opacity = coneOpacity * 0.55;
   mats.lampSodiumWarmMat.emissiveIntensity = Math.max(1.05, lampBoost * 1.65);
-  mats.lampAmberConeMat.visible = true;
-  mats.lampAmberConeMat.opacity = Math.max(0.042, coneOpacity * 1.68);
+  mats.lampAmberConeMat.visible = coneOpacity > 0.005;
+  mats.lampAmberConeMat.opacity = coneOpacity * 0.5;
   mats.lampChdWarmMat.emissiveIntensity = Math.max(0.85, lampBoost * 1.45);
   mats.catEyeYellow.emissiveIntensity = Math.max(0.85, lampBoost * 1.15);
   mats.dhabaGlow.emissiveIntensity = Math.max(0.7, lampBoost * 0.9);

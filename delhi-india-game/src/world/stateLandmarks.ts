@@ -12,7 +12,17 @@ export type StateLandmarkKind =
   | 'fort_ridge'
   | 'tata_myst_enclave'
   | 'beas_bridge'
-  | 'tunnel_portal';
+  | 'tunnel_portal'
+  | 'india_gate'
+  | 'golden_temple'
+  | 'hawa_mahal'
+  | 'shimla_church'
+  | 'taj_mahal'
+  | 'qutub_minar'
+  | 'lotus_temple'
+  | 'hadimba_temple'
+  | 'naina_lake'
+  | 'lakshman_jhula';
 
 export interface StateLandmark {
   id: string;
@@ -39,27 +49,27 @@ export function getStateLandmarkKinds(state: string): StateLandmarkKind[] {
 
 const CITY_KIND_MAP: Record<string, StateLandmarkKind[]> = {
   gurugram: ['lit_dhaba'],
-  delhi: ['lit_dhaba', 'mustard_field'],
+  delhi: ['india_gate', 'qutub_minar', 'lotus_temple', 'lit_dhaba'],
   noida: ['lit_dhaba'],
   karnal: ['mustard_field', 'lit_dhaba'],
   chandigarh: ['red_sandstone_arch'],
-  amritsar: ['golden_temple_arch', 'mustard_field'],
-  jaipur: ['fort_ridge', 'red_sandstone_arch'],
+  amritsar: ['golden_temple', 'golden_temple_arch', 'mustard_field'],
+  jaipur: ['hawa_mahal', 'fort_ridge'],
   udaipur: ['fort_ridge'],
   bikaner: ['fort_ridge'],
   haridwar: ['wooden_hill_house'],
   dehradun: ['wooden_hill_house'],
-  rishikesh: ['wooden_hill_house'],
+  rishikesh: ['lakshman_jhula', 'wooden_hill_house'],
   mussoorie: ['wooden_hill_house', 'snow_peak'],
-  nainital: ['wooden_hill_house'],
-  shimla: ['wooden_hill_house', 'bro_milestone'],
-  manali: ['beas_bridge', 'tunnel_portal', 'snow_peak'],
+  nainital: ['naina_lake', 'wooden_hill_house'],
+  shimla: ['shimla_church', 'wooden_hill_house'],
+  manali: ['hadimba_temple', 'beas_bridge', 'tunnel_portal', 'snow_peak'],
   kasauli: ['tata_myst_enclave', 'wooden_hill_house', 'bro_milestone'],
   leh: ['stupa', 'snow_peak'],
   jammu: ['red_sandstone_arch'],
   patiala: ['mustard_field'],
   ludhiana: ['mustard_field', 'lit_dhaba'],
-  agra: ['red_sandstone_arch'],
+  agra: ['taj_mahal', 'red_sandstone_arch'],
   gwalior: ['fort_ridge'],
 };
 
@@ -459,7 +469,199 @@ function buildTunnelPortal(): THREE.Group {
   return g;
 }
 
+function buildIndiaGate(): THREE.Group {
+  const g = new THREE.Group();
+  const box = (x: number, y: number, w: number, h: number, d: number) => g.add(lmMesh(LM_GEO.box, LM_MAT.sandstone, x, y, 0, w, h, d));
+  box(0, 0.35, 13, 0.7, 6);
+  for (const x of [-4.2, 4.2]) { box(x, 5.1, 3.2, 9, 4.6); box(x, 1.1, 3.8, 0.8, 5.1); }
+  box(0, 10.1, 11.8, 2.4, 4.6); box(0, 11.6, 12.8, 0.7, 5.2);
+  for (const x of [-3, -2, -1, 0, 1, 2, 3]) g.add(lmMesh(LM_GEO.box, LM_MAT.sandstoneDark, x, 10.4, 2.32, 0.35, 0.55, 0.06));
+  return g;
+}
+
+function buildGoldenTemple(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(lmMesh(LM_GEO.box, LM_MAT.river, 0, 0.08, 0, 15, 0.16, 12));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.stupaWhite, 0, 0.4, 0, 9, 0.6, 8));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.gold, 0, 2.5, 0, 6.8, 3.8, 5.8));
+  for (const x of [-2.6, -1.3, 0, 1.3, 2.6]) g.add(lmMesh(LM_GEO.box, LM_MAT.sandstoneDark, x, 2.4, 2.92, 0.65, 1.7, 0.08));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.gold, 0, 4.5, 0, 7.5, 0.4, 6.5));
+  g.add(lmMesh(LM_GEO.dome, LM_MAT.gold, 0, 4.7, 0, 4.2, 3.3, 4.2));
+  g.add(lmMesh(LM_GEO.cone, LM_MAT.gold, 0, 8.2, 0, 0.6, 0.9, 0.6));
+  for (const x of [-2.8, 2.8]) g.add(lmMesh(LM_GEO.dome, LM_MAT.gold, x, 4.7, 1.8, 1.3, 1.2, 1.3));
+  return g;
+}
+
+function buildHawaMahal(): THREE.Group {
+  const g = new THREE.Group();
+  const rose = new THREE.MeshStandardMaterial({ color: 0xc98270, roughness: 0.9 });
+  for (let level = 0; level < 5; level++) {
+    const w = 12 - level * 1.7, y = 1 + level * 1.7;
+    g.add(lmMesh(LM_GEO.box, rose, 0, y, 0, w, 1.7, 2.6));
+    const count = Math.floor(w / 0.85);
+    for (let i = 0; i < count; i++) g.add(lmMesh(LM_GEO.box, LM_MAT.sandstoneDark, (i - (count - 1) / 2) * 0.82, y, 1.32, 0.42, 0.9, 0.06));
+    g.add(lmMesh(LM_GEO.box, LM_MAT.sandstone, 0, y + 0.8, 0, w + 0.25, 0.15, 2.9));
+  }
+  return g;
+}
+
+function buildShimlaChurch(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(lmMesh(LM_GEO.box, LM_MAT.stupaWhite, 0, 2.4, 0, 8, 4.8, 4.4));
+  const roof = lmMesh(LM_GEO.cone4, LM_MAT.slateRoof, 0, 5.5, 0, 7.5, 2.5, 10);
+  roof.rotation.y = Math.PI / 4; g.add(roof);
+  g.add(lmMesh(LM_GEO.box, LM_MAT.stupaWhite, -2.6, 4.1, 1.2, 2.3, 8.2, 2.3));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.slateRoof, -2.6, 7.5, 2.38, 0.8, 1.2, 0.08));
+  g.add(lmMesh(LM_GEO.cone4, LM_MAT.slateRoof, -2.6, 9.6, 1.2, 2.8, 3, 2.8));
+  return g;
+}
+
+function buildTajMahal(): THREE.Group {
+  const g = new THREE.Group();
+  const marble = LM_MAT.stupaWhite;
+  g.add(lmMesh(LM_GEO.box, marble, 0, 0.35, 0, 16, 0.7, 16));
+  g.add(lmMesh(LM_GEO.box, marble, 0, 2.4, 0, 8.4, 3.8, 8.4));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.sandstoneDark, 0, 1.15, 4.3, 2.4, 2.3, 0.3));
+  g.add(lmMesh(LM_GEO.dome, marble, 0, 4.3, 0, 8.6, 7.2, 8.6));
+  g.add(lmMesh(LM_GEO.cone, LM_MAT.gold, 0, 8.3, 0, 0.55, 1.6, 0.55));
+  for (const sx of [-3.4, 3.4]) {
+    for (const sz of [-3.4, 3.4]) {
+      g.add(lmMesh(LM_GEO.dome, marble, sx, 4.2, sz, 2.6, 2.2, 2.6));
+      g.add(lmMesh(LM_GEO.cone, LM_MAT.gold, sx, 5.5, sz, 0.25, 0.8, 0.25));
+    }
+  }
+  for (const [mx, mz] of [[-7.4, -7.4], [7.4, -7.4], [-7.4, 7.4], [7.4, 7.4]]) {
+    g.add(lmMesh(LM_GEO.cylinder, marble, mx, 4.6, mz, 0.85, 9.2, 0.85));
+    g.add(lmMesh(LM_GEO.dome, marble, mx, 9.2, mz, 1.1, 1.0, 1.1));
+  }
+  g.add(lmMesh(LM_GEO.box, LM_MAT.river, 0, 0.06, 12.5, 3.2, 0.12, 8.5));
+  return g;
+}
+
+function buildQutubMinar(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(lmMesh(LM_GEO.cylinder, LM_MAT.sandstoneDark, 0, 0.5, 0, 4.4, 1.0, 4.4));
+  let y = 1.0;
+  for (let i = 0; i < 5; i++) {
+    const radius = 1.55 - i * 0.22;
+    const h = 3.0 - i * 0.32;
+    const mat = i % 2 === 0 ? LM_MAT.sandstone : LM_MAT.stupaWhite;
+    g.add(lmMesh(LM_GEO.cylinder, mat, 0, y + h * 0.5, 0, radius * 2, h, radius * 2));
+    y += h;
+    g.add(lmMesh(LM_GEO.cylinder, LM_MAT.stupaWhite, 0, y, 0, radius * 2 + 0.5, 0.22, radius * 2 + 0.5));
+    y += 0.22;
+  }
+  g.add(lmMesh(LM_GEO.dome, LM_MAT.sandstone, 0, y, 0, 1.6, 1.4, 1.6));
+  return g;
+}
+
+function buildLotusTemple(): THREE.Group {
+  const g = new THREE.Group();
+  const pool = lmMesh(LM_GEO.disc, LM_MAT.river, 0, 0.05, 0, 8.5, 1, 8.5);
+  pool.rotation.x = -Math.PI / 2;
+  g.add(pool);
+  g.add(lmMesh(LM_GEO.dome, LM_MAT.stupaWhite, 0, 0.9, 0, 3.2, 1.8, 3.2));
+  for (let ring = 0; ring < 3; ring++) {
+    const petals = 9;
+    const rad = 2.2 + ring * 1.45;
+    for (let i = 0; i < petals; i++) {
+      const a = (i / petals) * Math.PI * 2 + ring * 0.24;
+      const petal = lmMesh(
+        LM_GEO.cone,
+        LM_MAT.stupaWhite,
+        Math.cos(a) * rad,
+        1.6 + ring * 1.1,
+        Math.sin(a) * rad,
+        1.6,
+        3.4,
+        1.0,
+        -a
+      );
+      petal.rotation.z = 0.7 - ring * 0.18;
+      g.add(petal);
+    }
+  }
+  return g;
+}
+
+function buildHadimbaTemple(): THREE.Group {
+  const g = new THREE.Group();
+  g.add(lmMesh(LM_GEO.box, LM_MAT.woodDark, 0, 0.4, 0, 7, 0.8, 7));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.woodWall, 0, 1.8, 0, 5.4, 2.2, 5.4));
+  g.add(lmMesh(LM_GEO.cone4, LM_MAT.slateRoof, 0, 3.4, 0, 7.4, 1.6, 7.4, Math.PI / 4));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.woodWall, 0, 4.4, 0, 3.6, 1.6, 3.6));
+  g.add(lmMesh(LM_GEO.cone4, LM_MAT.slateRoof, 0, 5.9, 0, 5.2, 1.6, 5.2, Math.PI / 4));
+  g.add(lmMesh(LM_GEO.cone4, LM_MAT.woodDark, 0, 7.2, 0, 2.6, 1.2, 2.6, Math.PI / 4));
+  g.add(lmMesh(LM_GEO.box, LM_MAT.windowGlow, 0, 1.9, 2.75, 1.6, 1.7, 0.1));
+  for (const sx of [-3.2, 3.2]) {
+    g.add(lmMesh(LM_GEO.cylinder, LM_MAT.woodDark, sx, 2.2, 2.6, 0.18, 4.4, 0.18));
+  }
+  return g;
+}
+
+function buildNainaLake(): THREE.Group {
+  const g = new THREE.Group();
+  const lake = lmMesh(LM_GEO.disc, LM_MAT.river, 0, 0.04, 0, 14, 1, 8.5);
+  lake.rotation.x = -Math.PI / 2;
+  g.add(lake);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    g.add(lmMesh(LM_GEO.cone4, LM_MAT.woodWall, Math.cos(a) * 13.4, 0.6, Math.sin(a) * 8.0, 1.4, 1.2, 1.4, a));
+  }
+  for (const [bx, bz] of [[-4, -1.5], [3, 2], [6.5, -2.5]]) {
+    g.add(lmMesh(LM_GEO.box, LM_MAT.woodDark, bx, 0.18, bz, 2.2, 0.3, 0.9));
+    g.add(lmMesh(LM_GEO.box, LM_MAT.stupaWhite, bx, 0.42, bz, 2.4, 0.14, 1.0));
+  }
+  g.add(lmMesh(LM_GEO.mountain, LM_MAT.soil, 0, 0, -13, 26, 9, 14));
+  return g;
+}
+
+function buildLakshmanJhula(): THREE.Group {
+  const g = new THREE.Group();
+  const span = 24;
+  g.add(lmMesh(LM_GEO.box, LM_MAT.woodWall, 0, 4.2, 0, span, 0.28, 2.2));
+  for (const sx of [-span * 0.5, span * 0.5]) {
+    g.add(lmMesh(LM_GEO.box, LM_MAT.concrete, sx, 5.0, -1.0, 0.6, 10, 0.6));
+    g.add(lmMesh(LM_GEO.box, LM_MAT.concrete, sx, 5.0, 1.0, 0.6, 10, 0.6));
+  }
+  for (const side of [-1, 1]) {
+    for (const dir of [-1, 1]) {
+      const cable = lmMesh(
+        LM_GEO.box,
+        LM_MAT.milestoneRed,
+        dir * span * 0.25,
+        9.0,
+        side * 1.0,
+        span * 0.5,
+        0.09,
+        0.09
+      );
+      cable.rotation.z = dir * Math.atan2(1.4, span * 0.5);
+      g.add(cable);
+    }
+    for (let i = 1; i < 9; i++) {
+      const x = -span * 0.5 + (i / 9) * span;
+      const sag = Math.sin((i / 9) * Math.PI) * 1.2;
+      g.add(lmMesh(LM_GEO.box, LM_MAT.milestoneRed, x, 4.35, side * 1.0, 0.06, 4.4 - sag, 0.06));
+    }
+  }
+  const river = lmMesh(LM_GEO.disc, LM_MAT.river, 0, 0.05, 0, 18, 1, 7);
+  river.rotation.x = -Math.PI / 2;
+  g.add(river);
+  return g;
+}
+
 const LANDMARK_BUILDERS: Record<StateLandmarkKind, () => THREE.Group> = {
+  india_gate: buildIndiaGate,
+  golden_temple: buildGoldenTemple,
+  hawa_mahal: buildHawaMahal,
+  shimla_church: buildShimlaChurch,
+  taj_mahal: buildTajMahal,
+  qutub_minar: buildQutubMinar,
+  lotus_temple: buildLotusTemple,
+  hadimba_temple: buildHadimbaTemple,
+  naina_lake: buildNainaLake,
+  lakshman_jhula: buildLakshmanJhula,
   mustard_field: buildMustardField,
   lit_dhaba: buildLitDhaba,
   red_sandstone_arch: buildRedSandstoneArch,

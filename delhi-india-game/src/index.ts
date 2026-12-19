@@ -78,6 +78,20 @@ function startSoftwareGlPacedLoop(renderer: THREE.WebGLRenderer): void {
   window.setTimeout(tick, 60);
 }
 
+function dismissAppLoader(): void {
+  const el = document.getElementById('app-loader');
+  if (!el) return;
+  el.classList.add('is-done');
+  window.setTimeout(() => el.remove(), 420);
+}
+
+function showAppLoaderError(message: string): void {
+  const status = document.getElementById('app-loader-status');
+  if (status) status.textContent = message;
+  const ring = document.querySelector<HTMLElement>('#app-loader .loader-ring');
+  if (ring) ring.style.animationPlayState = 'paused';
+}
+
 async function main() {
   const options = new xb.Options();
   options.enableVR();
@@ -91,6 +105,7 @@ async function main() {
 
   xb.add(new DriveSimulation(isSoftwareGl));
   await xb.init(options);
+  dismissAppLoader();
 
   if (isSoftwareGl && xb.core.renderer) {
     startSoftwareGlPacedLoop(xb.core.renderer as THREE.WebGLRenderer);
@@ -98,5 +113,10 @@ async function main() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  void main();
+  void main().catch((err: unknown) => {
+    console.error(err);
+    showAppLoaderError(
+      `Failed to start the drive: ${err instanceof Error ? err.message : String(err)}`
+    );
+  });
 });

@@ -19,11 +19,17 @@ import {
   computePanRouteSummary,
   CustomPanRoutePlan,
   formatPanRouteId,
+  getPanRouteCityPath,
   getRouteStateAtDistance,
   PAN_NORTH_INDIA_CITIES,
   PAN_NORTH_INDIA_PRESETS,
   PanBiomeKey,
 } from '../world/panNorthIndiaRoute';
+import {
+  buildIntegratedRouteMap,
+  projectElevationToProfile,
+} from './routeMapPreview';
+import { planOsmStaticMap } from './osmStaticMap';
 import {
   CameraMode,
   computeVelocityDisplaySpeedKmh,
@@ -149,6 +155,8 @@ import {
 } from '../sim/routeMathEngine';
 import { renderMathTelemetrySection } from './mathTelemetryInspector';
 import type { AutonomyModeLabel } from '../sim/autoCalibrationMode';
+import { VEHICLE_CATALOG, VEHICLE_IDS, type PlayerVehicleId } from '../sim/vehicleCatalog';
+import type { GeographicRoute } from '../world/geographicRoute';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type { CameraMode };
@@ -162,6 +170,7 @@ export interface SaveSystemViewSnapshot {
 }
 
 export interface HudCallbacks {
+  onSelectVehicle?: (id: PlayerVehicleId) => void;
   onStartDrive: () => void;
   onContinueSaved?: () => void;
   onResume: () => void;
@@ -260,7 +269,8 @@ export interface HudCallbacks {
     startId: string,
     endId: string,
     targetMinutes?: number,
-    autoStart?: boolean
+    autoStart?: boolean,
+    geographicRoute?: GeographicRoute
   ) => CustomPanRoutePlan;
   onGetPanRouteInfo?: () => {
     startId: string;
@@ -710,6 +720,8 @@ export class GameHud {
   private selectedPanStartId = 'gurugram';
   private selectedPanEndId = 'kasauli';
   private selectedPanMinutes = 7;
+  private loadedRoadRoute?: { startId: string; endId: string; route: GeographicRoute };
+  private roadRouteRequest = 0;
   private routeScrubInput!: HTMLInputElement;
   private routeScrubPctEl!: HTMLElement;
   private isScrubbingProgress = false;
@@ -849,6 +861,7 @@ export class GameHud {
 
           <!-- PAN-NORTH INDIA ROUTE PLANNER -->
           <div id="pan-route-planner" class="pan-planner-card" role="region" aria-label="Pan-North India Route Planner">
+            <label class="pan-select-field"><span>VEHICLE</span><select id="select-player-vehicle" class="hud-select">${VEHICLE_IDS.map((id) => `<option value="${id}">${VEHICLE_CATALOG[id].label}</option>`).join('')}</select></label>
             <div class="pan-preset-row" role="group" aria-label="Featured North India Corridors">
               ${PAN_NORTH_INDIA_PRESETS.map(
                 (p, idx) =>
@@ -887,6 +900,15 @@ export class GameHud {
               <div id="pan-preview-meta" class="pan-preview-meta">Gurugram → Kasauli · 397.5 km · +1,335 m climb · ~7m drive</div>
               <div id="pan-route-chain" class="pan-route-chain" role="list" aria-label="Route Waypoint Progression"></div>
               <div id="pan-biome-strip" class="pan-biome-strip" aria-label="Corridor Biome Progression"></div>
+              <svg id="pan-route-map" class="pan-route-map" viewBox="0 0 320 126" role="img" aria-label="Selected route map and elevation profile"></svg>
+              <label class="pan-preview-scrub">Inspect route <input id="pan-preview-position" type="range" min="0" max="100" value="0" aria-label="Inspect route progress" /><output id="pan-preview-detail"></output></label>
+              <button id="btn-map-route" class="hud-pill-btn" type="button">Load real road route · OpenStreetMap</button>
+              <output id="map-route-status" class="pan-preview-meta" aria-live="polite">Offline route selected</output>
+              <button id="btn-google-route-preview" class="hud-pill-btn" type="button">Destination map preview · Google / OpenStreetMap</button>
+              <div id="google-route-preview" class="google-route-preview"></div>
+              <div class="pan-media-controls"><button id="btn-place-images" class="hud-pill-btn" type="button">Destination photos</button><button id="btn-place-videos" class="hud-pill-btn" type="button">Destination videos</button></div>
+              <div id="pan-place-media" class="pan-place-media" aria-live="polite"></div>
+              <small>© OpenStreetMap contributors · Routing: OSRM · Elevation: Open-Meteo</small>
             </div>
           </div>
 
@@ -1994,9 +2016,53 @@ export class GameHud {
       return `${colorForBiome(b)} ${Math.round(u * 100)}%`;
     });
     this.panBiomeStripEl.style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+    const map = this.root.querySelector<SVGElement>('#pan-route-map');
+    const scrub = this.root.querySelector<HTMLInputElement>('#pan-preview-position');
+    const detail = this.root.querySelector<HTMLOutputElement>('#pan-preview-detail');
+    if (map && scrub && detail) {
+      const road =
+        this.loadedRoadRoute?.startId === this.selectedPanStartId &&
+        this.loadedRoadRoute.endId === this.selectedPanEndId
+          ? this.loadedRoadRoute.route
+          : undefined;
+      const model = buildIntegratedRouteMap({
+        startId: this.selectedPanStartId,
+        endId: this.selectedPanEndId,
+        roadPoints: road?.points,
+      });
+      map.innerHTML = model.svg;
+      map.setAttribute('viewBox', `0 0 ${model.width} ${model.height}`);
+      const updateMarker = () => {
+        const u = Number(scrub.value) / 100;
+        const state = getRouteStateAtDistance(routeState.routeId, routeState.totalKm * u);
+        const marker = map.querySelector('#pan-profile-marker');
+        const pt = projectElevationToProfile(model.profile, u, state.sample.elevationM);
+        marker?.setAttribute('cx', pt.x.toFixed(1));
+        marker?.setAttribute('cy', pt.y.toFixed(1));
+        detail.textContent = `${Math.round(u * 100)}% · ${Math.round(state.sample.elevationM)} m · ${state.sample.dominantBiome.replaceAll('_', ' ')}`;
+      };
+      scrub.oninput = updateMarker;
+      map.onclick = (event) => {
+        const target = (event.target as Element).closest('[data-city-id]') as SVGElement | null;
+        const cityId = target?.dataset.cityId;
+        if (!cityId) return;
+        if (event.shiftKey) {
+          if (cityId === this.selectedPanEndId) this.selectedPanEndId = this.selectedPanStartId;
+          this.selectedPanStartId = cityId;
+        } else {
+          if (cityId === this.selectedPanStartId) this.selectedPanStartId = this.selectedPanEndId;
+          this.selectedPanEndId = cityId;
+        }
+        this.applySelectedPanRoute(false);
+        void this.loadSelectedRoadRoute();
+      };
+      updateMarker();
+    }
   }
 
   private applySelectedPanRoute(autoStart = false): void {
+    this.root.querySelector('#google-route-preview')?.replaceChildren();
+    this.root.querySelector('#pan-place-media')?.replaceChildren();
     this.syncPanPlannerControls();
     if (
       this.selectedPanStartId === 'gurugram' &&
@@ -2010,8 +2076,140 @@ export class GameHud {
       this.selectedPanStartId,
       this.selectedPanEndId,
       this.selectedPanMinutes,
-      autoStart
+      autoStart,
+      this.loadedRoadRoute?.startId === this.selectedPanStartId && this.loadedRoadRoute.endId === this.selectedPanEndId ? this.loadedRoadRoute.route : undefined
     );
+  }
+
+  private async loadSelectedRoadRoute(): Promise<void> {
+    const status = this.root.querySelector<HTMLOutputElement>('#map-route-status');
+    const start = PAN_NORTH_INDIA_CITIES.find(c => c.id === this.selectedPanStartId);
+    const end = PAN_NORTH_INDIA_CITIES.find(c => c.id === this.selectedPanEndId);
+    if (!status || !start || !end || start.id === end.id) return;
+    const request = ++this.roadRouteRequest;
+    this.loadedRoadRoute = undefined;
+    status.textContent = 'Loading road geometry and elevation…';
+    try {
+      const response = await fetch('/api/maps/drivable-route', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ origin: { lat: start.lat, lon: start.lon }, destination: { lat: end.lat, lon: end.lon } }) });
+      if (!response.ok) throw new Error('Routing unavailable');
+      const route = await response.json() as GeographicRoute;
+      if (request !== this.roadRouteRequest || this.selectedPanStartId !== start.id || this.selectedPanEndId !== end.id) return;
+      this.loadedRoadRoute = { startId: start.id, endId: end.id, route };
+      this.callbacks.onSetPanRoute?.(start.id, end.id, this.selectedPanMinutes, false, route);
+      this.updatePanPlannerPreview();
+      status.textContent = `OSM road route · ${(route.distanceM / 1000).toFixed(1)} km · compressed driving view`;
+    } catch {
+      if (request === this.roadRouteRequest) status.textContent = 'Map service unavailable. Offline route remains selected.';
+    }
+  }
+
+  private async loadPlaceMedia(kind: 'image' | 'video'): Promise<void> {
+    const panel = this.root.querySelector<HTMLElement>('#pan-place-media');
+    const city = PAN_NORTH_INDIA_CITIES.find(c => c.id === this.selectedPanEndId);
+    if (!panel || !city) return;
+    panel.textContent = 'Loading Wikimedia Commons…';
+    try {
+      const response = await fetch(`/api/places/media?city=${encodeURIComponent(city.name)}&kind=${kind}`);
+      if (!response.ok) throw new Error('Media unavailable');
+      const { media } = await response.json() as { media: Array<{ title: string; url: string; source: string; license: string; author: string }> };
+      if (city.id !== this.selectedPanEndId) return;
+      panel.replaceChildren();
+      if (!media.length) { panel.textContent = 'No matching openly licensed media found.'; return; }
+      for (const item of media) {
+        const figure = document.createElement('figure');
+        const visual = document.createElement(kind === 'video' ? 'video' : 'img');
+        visual.src = item.url;
+        if (visual instanceof HTMLVideoElement) { visual.controls = true; visual.preload = 'none'; }
+        else if (visual instanceof HTMLImageElement) { visual.alt = item.title; visual.loading = 'lazy'; }
+        const caption = document.createElement('figcaption');
+        const link = document.createElement('a');
+        link.href = item.source; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.textContent = `${item.title} · ${item.author} · ${item.license} · Wikimedia Commons`;
+        caption.append(link); figure.append(visual, caption); panel.append(figure);
+      }
+    } catch { panel.textContent = 'Destination media is unavailable.'; }
+  }
+
+  private showGoogleRoutePreview(): void {
+    const host = this.root.querySelector<HTMLElement>('#google-route-preview');
+    const start = PAN_NORTH_INDIA_CITIES.find(c => c.id === this.selectedPanStartId);
+    const end = PAN_NORTH_INDIA_CITIES.find(c => c.id === this.selectedPanEndId);
+    if (!host || !start || !end) return;
+    const origin = `${start.lat},${start.lon}`, destination = `${end.lat},${end.lon}`;
+    const key = (import.meta.env as Record<string, string | undefined>).VITE_GOOGLE_MAPS_API_KEY?.trim();
+    host.replaceChildren();
+    if (key) {
+      const frame = document.createElement('iframe');
+      frame.title = `Google Maps directions: ${start.name} to ${end.name}`;
+      frame.loading = 'lazy';
+      frame.src = `https://www.google.com/maps/embed/v1/directions?${new URLSearchParams({ key, origin, destination, mode: 'driving' })}`;
+      host.append(frame);
+    } else {
+      // No Google Maps key: render a real OpenStreetMap tile map of the route
+      // corridor with the waypoint polyline overlaid, fully client-side.
+      const waypoints = getPanRouteCityPath(start, end).map((c) => ({
+        lat: c.lat,
+        lon: c.lon,
+      }));
+      const plan = planOsmStaticMap(waypoints, 420, 200);
+      const map = document.createElement('div');
+      map.style.cssText = `position:relative;width:100%;max-width:${plan.width}px;height:${plan.height}px;overflow:hidden;border-radius:10px;border:1px solid rgba(56,189,248,0.25);background:#0b1622;`;
+      for (const tile of plan.tiles) {
+        const img = document.createElement('img');
+        img.src = tile.url;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.style.cssText = `position:absolute;left:${tile.left}px;top:${tile.top}px;width:${tile.size}px;height:${tile.size}px;pointer-events:none;`;
+        img.addEventListener('error', () => img.remove());
+        map.append(img);
+      }
+      const svgNs = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNs, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${plan.width} ${plan.height}`);
+      svg.setAttribute('width', '100%');
+      svg.setAttribute('height', '100%');
+      svg.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
+      const poly = document.createElementNS(svgNs, 'polyline');
+      poly.setAttribute(
+        'points',
+        plan.route.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+      );
+      poly.setAttribute('fill', 'none');
+      poly.setAttribute('stroke', '#f59e0b');
+      poly.setAttribute('stroke-width', '3');
+      poly.setAttribute('stroke-linejoin', 'round');
+      poly.setAttribute('stroke-linecap', 'round');
+      svg.append(poly);
+      const endpoints = [plan.route[0], plan.route[plan.route.length - 1]];
+      endpoints.forEach((p, i) => {
+        const dot = document.createElementNS(svgNs, 'circle');
+        dot.setAttribute('cx', p.x.toFixed(1));
+        dot.setAttribute('cy', p.y.toFixed(1));
+        dot.setAttribute('r', '5');
+        dot.setAttribute('fill', i === 0 ? '#fbbf24' : '#4ade80');
+        dot.setAttribute('stroke', '#0b1220');
+        dot.setAttribute('stroke-width', '1.5');
+        svg.append(dot);
+      });
+      map.append(svg);
+      const credit = document.createElement('a');
+      credit.href = 'https://www.openstreetmap.org/copyright';
+      credit.target = '_blank';
+      credit.rel = 'noopener noreferrer';
+      credit.textContent = plan.attribution;
+      credit.style.cssText =
+        'position:absolute;right:4px;bottom:2px;font-size:9px;color:#cbd5e1;background:rgba(2,6,23,0.6);padding:1px 4px;border-radius:4px;';
+      map.append(credit);
+
+      const link = document.createElement('a');
+      link.href = `https://www.google.com/maps/dir/?${new URLSearchParams({ api: '1', origin, destination, travelmode: 'driving' })}`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Open selected directions in Google Maps';
+      host.append(map, link);
+    }
   }
 
   get isTextInputFocused(): boolean {
@@ -2055,6 +2253,14 @@ export class GameHud {
   }
 
   private bindEvents(): void {
+    this.root.querySelector('#btn-google-route-preview')?.addEventListener('click', () => { this.showGoogleRoutePreview(); });
+    this.root.querySelector('#btn-place-images')?.addEventListener('click', () => { void this.loadPlaceMedia('image'); });
+    this.root.querySelector('#btn-place-videos')?.addEventListener('click', () => { void this.loadPlaceMedia('video'); });
+    this.root.querySelector<HTMLButtonElement>('#btn-map-route')?.addEventListener('click', () => { void this.loadSelectedRoadRoute(); });
+    this.root.querySelector<HTMLSelectElement>('#select-player-vehicle')?.addEventListener('change', (event) => {
+      const id = (event.currentTarget as HTMLSelectElement).value as PlayerVehicleId;
+      if (VEHICLE_IDS.includes(id)) this.callbacks.onSelectVehicle?.(id);
+    });
     this.root.querySelector('#btn-start-drive')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.callbacks.onStartDrive();
@@ -2066,6 +2272,7 @@ export class GameHud {
         this.selectedPanStartId = el.dataset.startId ?? 'gurugram';
         this.selectedPanEndId = el.dataset.endId ?? 'kasauli';
         this.applySelectedPanRoute(false);
+        void this.loadSelectedRoadRoute();
       });
     });
     this.panStartSelect.addEventListener('change', () => {
@@ -2076,6 +2283,7 @@ export class GameHud {
       this.selectedPanStartId = nextStart;
       this.panStartSelect.blur();
       this.applySelectedPanRoute(false);
+      void this.loadSelectedRoadRoute();
     });
     this.panEndSelect.addEventListener('change', () => {
       const nextEnd = this.panEndSelect.value;
@@ -2085,6 +2293,7 @@ export class GameHud {
       this.selectedPanEndId = nextEnd;
       this.panEndSelect.blur();
       this.applySelectedPanRoute(false);
+      void this.loadSelectedRoadRoute();
     });
     this.panSwapBtn.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
@@ -2092,6 +2301,7 @@ export class GameHud {
       this.selectedPanStartId = this.selectedPanEndId;
       this.selectedPanEndId = prevStart;
       this.applySelectedPanRoute(false);
+      void this.loadSelectedRoadRoute();
     });
     this.root.querySelectorAll<HTMLButtonElement>('.pan-pace-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {

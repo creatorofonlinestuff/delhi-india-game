@@ -14,6 +14,12 @@ test('city landmark catalog gives each major North India route a distinct identi
   assert.ok(getCityLandmarkKinds({ id: 'manali', state: 'Himachal' }).includes('beas_bridge'));
   assert.ok(getCityLandmarkKinds({ id: 'kasauli', state: 'Himachal' }).includes('tata_myst_enclave'));
   assert.ok(getCityLandmarkKinds({ id: 'leh', state: 'Ladakh' }).includes('stupa'));
+  assert.ok(getCityLandmarkKinds({ id: 'agra', state: 'Uttar Pradesh' }).includes('taj_mahal'));
+  assert.ok(getCityLandmarkKinds({ id: 'delhi', state: 'Delhi NCR' }).includes('qutub_minar'));
+  assert.ok(getCityLandmarkKinds({ id: 'delhi', state: 'Delhi NCR' }).includes('lotus_temple'));
+  assert.ok(getCityLandmarkKinds({ id: 'manali', state: 'Himachal' }).includes('hadimba_temple'));
+  assert.ok(getCityLandmarkKinds({ id: 'nainital', state: 'Uttarakhand' }).includes('naina_lake'));
+  assert.ok(getCityLandmarkKinds({ id: 'rishikesh', state: 'Uttarakhand' }).includes('lakshman_jhula'));
   assert.deepEqual(getCityLandmarkKinds({ id: 'varanasi', state: 'Uttar Pradesh' }), []);
 });
 
@@ -31,6 +37,16 @@ test('every landmark builder creates finite, non-empty Three.js geometry', () =>
     'tata_myst_enclave',
     'beas_bridge',
     'tunnel_portal',
+    'india_gate',
+    'golden_temple',
+    'hawa_mahal',
+    'shimla_church',
+    'taj_mahal',
+    'qutub_minar',
+    'lotus_temple',
+    'hadimba_temple',
+    'naina_lake',
+    'lakshman_jhula',
   ];
   for (const kind of kinds) {
     const obj = createStateLandmarkObject(kind, 1.25);

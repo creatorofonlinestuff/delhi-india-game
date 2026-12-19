@@ -332,6 +332,11 @@ export function computeCorridorCutFill(
  * Multivariable heightfield y = f(x, z) combining multi-octave smooth noise,
  * analytical trigonometric ridges, and biome-weighted relief (flat alluvial plains,
  * eroded Aravalli sandstone cuestas, and towering Himalayan mountain folds).
+ *
+ * Himalayan and Shivalik relief is deliberately exaggerated relative to the
+ * compressed route elevation: the road climbs ~0.14 world units per real metre,
+ * so ridges must reach several hundred units above the corridor to read as real
+ * jagged mountain walls instead of a flat carpet.
  */
 export function samplePanTerrainHeightM(
   x: number,
@@ -341,38 +346,52 @@ export function samplePanTerrainHeightM(
   himalayaWeight: number,
   foothillWeight: number
 ): number {
-  const mountainScale = THREE.MathUtils.clamp(
-    himalayaWeight * 1.15 + foothillWeight * 0.65 + aravalliWeight * 0.48,
-    0.04,
-    1.25
-  );
   const wx = x * 0.0016;
   const wz = z * 0.0016;
 
-  // Smooth C-infinity ridge & valley terms + domain-warped FBM
-  const warpX = (smoothNoise2D(wx * 1.1, wz * 1.1, 41) - 0.5) * 0.65;
-  const warpZ = (smoothNoise2D(wx * 1.1 + 7.1, wz * 1.1 - 3.7, 97) - 0.5) * 0.65;
+  // Domain-warped multi-octave ridge field: macro ranges + sharp crag detail.
+  const warpX = (smoothNoise2D(wx * 1.1, wz * 1.1, 41) - 0.5) * 0.75;
+  const warpZ = (smoothNoise2D(wx * 1.1 + 7.1, wz * 1.1 - 3.7, 97) - 0.5) * 0.75;
 
-  const ridged = ridgedFbm2D(wx + warpX, wz + warpZ, 4, 307);
+  const macroRidge = ridgedFbm2D(wx + warpX, wz + warpZ, 5, 307);
+  const cragRidge = ridgedFbm2D(
+    (wx + warpX) * 2.35 + 3.7,
+    (wz + warpZ) * 2.35 - 1.9,
+    4,
+    613
+  );
   const trigRidge =
     0.5 +
     0.5 *
       (Math.sin((wx + warpX) * 4.2 + Math.cos((wz + warpZ) * 2.9)) * 0.6 +
         Math.cos((wz - warpX) * 3.4) * 0.4);
-  const aravalliStep =
-    aravalliWeight > 0.15
-      ? Math.pow(trigRidge, 1.4) * 38 * aravalliWeight
-      : 0;
-  const himalayaPeaks =
-    (himalayaWeight * 138 + foothillWeight * 64) *
-    (0.32 + 0.68 * ridged) *
-    (0.55 + 0.45 * trigRidge);
 
-  const plainsRipple = (smoothNoise2D(x * 0.004, z * 0.004, 19) - 0.5) * 2.4;
-  const reliefOffset =
-    plainsRipple + (aravalliStep + himalayaPeaks) * mountainScale;
+  const ridgeProfile = THREE.MathUtils.clamp(
+    macroRidge * 0.6 + cragRidge * 0.28 + trigRidge * 0.12,
+    0,
+    1
+  );
+  const peakSharp = Math.pow(ridgeProfile, 1.32);
 
-  return Math.max(-2, baseElevWorldY - 1.8 + reliefOffset - mountainScale * 18);
+  const himalayaRelief =
+    himalayaWeight * (470 * peakSharp - 88 * (1 - ridgeProfile));
+  const foothillRelief =
+    foothillWeight * (185 * peakSharp - 34 * (1 - ridgeProfile));
+  const aravalliRelief =
+    aravalliWeight * (95 * Math.pow(trigRidge, 1.4) - 12 * (1 - trigRidge));
+  const plainsRipple = (smoothNoise2D(x * 0.004, z * 0.004, 19) - 0.5) * 4.5;
+
+  // Dendritic gully incision: sharp negative channels carved into steep slopes
+  // give the massifs eroded imperfections instead of smooth plastic domes.
+  const gully = Math.pow(
+    Math.abs(smoothNoise2D((wx + warpX) * 7.3, (wz + warpZ) * 7.3, 211) - 0.5) * 2,
+    3
+  );
+  const gullyCarve = gully * (himalayaWeight * 26 + foothillWeight * 12);
+
+  const relief =
+    himalayaRelief + foothillRelief + aravalliRelief + plainsRipple - gullyCarve;
+  return Math.max(-4, baseElevWorldY - 2.2 + relief);
 }
 
 /**

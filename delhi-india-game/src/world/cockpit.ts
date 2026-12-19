@@ -12,7 +12,10 @@ import {
 } from '../sim/vehiclePhysics';
 import { COCKPIT_VISUAL_CONFIG } from '../config';
 import { MaterialLibrary } from './materials';
+import { getVehicleCockpitProfile, type PlayerVehicleId } from '../sim/vehicleCatalog';
 import {
+  analogNeedleAngleRad,
+  computeAnalogGaugeFractions,
   computeWindshieldMistOpacity,
   computeWiperSweepAngles,
   WIPER_PARKED_ANGLE_RAD,
@@ -20,12 +23,18 @@ import {
 
 export interface PlayerCockpit {
   group: THREE.Group;
+  vehicleId: PlayerVehicleId;
   hudCluster3D: THREE.Group;
   steeringWheelPivot: THREE.Group;
   wiperLeftPivot: THREE.Group;
   wiperRightPivot: THREE.Group;
   mirrorGroup: THREE.Group;
   baseMirrorPos: THREE.Vector3;
+  dialNeedles: {
+    speed: THREE.Group;
+    tach: THREE.Group;
+    fuel: THREE.Group;
+  };
   windshieldGlassMat: THREE.MeshBasicMaterial;
   clusterCanvas: HTMLCanvasElement;
   clusterCtx: CanvasRenderingContext2D;
@@ -403,14 +412,377 @@ function drawSoftwareMirrorCanvas(
   }
 }
 
-export function createPlayerCockpit(
+function makeAnalogDialFaceTexture(
+  label: string,
+  maxValue: number,
+  unit: string,
+  redlineFrac: number
+): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = size * 0.46;
+
+  const bg = ctx.createRadialGradient(cx, cy, 6, cx, cy, r);
+  bg.addColorStop(0, '#131e2b');
+  bg.addColorStop(1, '#04070c');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#3b4a5e';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  const start = Math.PI * 0.75;
+  const sweep = Math.PI * 1.5;
+  const ticks = 8;
+  for (let i = 0; i <= ticks; i++) {
+    const f = i / ticks;
+    const a = start + sweep * f;
+    const major = i % 2 === 0;
+    const inner = r - (major ? 22 : 12);
+    ctx.strokeStyle = f >= redlineFrac ? '#f87171' : '#e2e8f0';
+    ctx.lineWidth = major ? 4 : 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    ctx.lineTo(cx + Math.cos(a) * (r - 5), cy + Math.sin(a) * (r - 5));
+    ctx.stroke();
+    if (major) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '700 19px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        String(Math.round(maxValue * f)),
+        cx + Math.cos(a) * (r - 38),
+        cy + Math.sin(a) * (r - 38)
+      );
+    }
+  }
+
+  // Redline arc just inside the bezel
+  ctx.strokeStyle = 'rgba(248, 113, 113, 0.7)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 8, start + sweep * redlineFrac, start + sweep);
+  ctx.stroke();
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '700 15px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(unit, cx, cy + 36);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 15px system-ui, sans-serif';
+  ctx.fillText(label, cx, cy - 24);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+interface AnalogDialParts {
+  group: THREE.Group;
+  needlePivot: THREE.Group;
+  faceTexture: THREE.CanvasTexture;
+  faceMaterial: THREE.MeshBasicMaterial;
+}
+
+function buildAnalogDial(
+  radius: number,
+  label: string,
+  maxValue: number,
+  unit: string,
+  redlineFrac: number,
+  needleMat: THREE.Material,
+  ringMat: THREE.Material
+): AnalogDialParts {
+  const group = new THREE.Group();
+  const faceTexture = makeAnalogDialFaceTexture(label, maxValue, unit, redlineFrac);
+  const faceMaterial = new THREE.MeshBasicMaterial({ map: faceTexture });
+  group.add(new THREE.Mesh(new THREE.CircleGeometry(radius, 40), faceMaterial));
+  group.add(
+    new THREE.Mesh(
+      new THREE.TorusGeometry(radius + 0.003, 0.005, 8, 44),
+      ringMat
+    )
+  );
+
+  const needlePivot = new THREE.Group();
+  needlePivot.position.z = 0.009;
+  const needle = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.max(0.004, radius * 0.075), radius * 0.82, 0.004),
+    needleMat
+  );
+  needle.position.y = radius * 0.32;
+  needlePivot.add(needle);
+  const tail = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.max(0.004, radius * 0.05), radius * 0.16, 0.004),
+    needleMat
+  );
+  tail.position.y = -radius * 0.07;
+  needlePivot.add(tail);
+  const cap = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.1, radius * 0.1, 0.01, 16),
+    ringMat
+  );
+  cap.rotation.x = Math.PI / 2;
+  needlePivot.add(cap);
+  group.add(needlePivot);
+
+  return { group, needlePivot, faceTexture, faceMaterial };
+}
+
+/**
+ * First-person adventure-bike interior: handlebar pod, round mirrors, brake
+ * levers and a visor instead of a car dashboard. The exterior bike supplies the
+ * handlebar/tank; the rider body is hidden while in this view.
+ */
+function createBikeCockpit(
   mats: MaterialLibrary,
   isSoftwareGl: boolean
 ): PlayerCockpit {
   const group = new THREE.Group();
+  group.name = 'PlayerBikeCockpit';
+  const hudCluster3D = new THREE.Group();
+  hudCluster3D.name = 'BikeHudCluster3D';
+  group.add(hudCluster3D);
+
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: 0x1c2126,
+    roughness: 0.42,
+    metalness: 0.68,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0d10,
+    roughness: 0.93,
+  });
+  const podShellMat = new THREE.MeshStandardMaterial({
+    color: 0x101418,
+    roughness: 0.58,
+    metalness: 0.3,
+  });
+  const chromeMat = mats.brushedSteel;
+
+  // Instrument pod shell tilted toward the rider
+  const podShell = new THREE.Mesh(
+    new THREE.BoxGeometry(0.30, 0.16, 0.06),
+    podShellMat
+  );
+  podShell.position.set(0, 1.11, -0.47);
+  podShell.rotation.x = -0.3;
+  hudCluster3D.add(podShell);
+
+  // Digital cluster screen
+  const clusterCanvas = document.createElement('canvas');
+  clusterCanvas.width = 512;
+  clusterCanvas.height = 256;
+  const clusterCtx = clusterCanvas.getContext('2d')!;
+  const clusterTex = new THREE.CanvasTexture(clusterCanvas);
+  clusterTex.colorSpace = THREE.SRGBColorSpace;
+  const initialCluster = formatClusterSnapshot(0, 225, 'SPR GURUGRAM');
+  drawDigitalCluster(clusterCtx, 512, 256, initialCluster, false);
+  clusterTex.needsUpdate = true;
+  const clusterMat = new THREE.MeshBasicMaterial({ map: clusterTex });
+  const clusterScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.26, 0.13),
+    clusterMat
+  );
+  clusterScreen.position.set(0, 1.125, -0.435);
+  clusterScreen.rotation.x = -0.3;
+  hudCluster3D.add(clusterScreen);
+
+  // Live analog speed dial beside the pod
+  const bikeNeedleMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0x7c2d12,
+    emissiveIntensity: 0.6,
+    roughness: 0.35,
+  });
+  const bikeSpeedDial = buildAnalogDial(
+    0.055,
+    'SPEED',
+    160,
+    'km/h',
+    0.85,
+    bikeNeedleMat,
+    chromeMat
+  );
+  bikeSpeedDial.group.position.set(0.2, 1.12, -0.44);
+  bikeSpeedDial.group.rotation.x = -0.3;
+  hudCluster3D.add(bikeSpeedDial.group);
+
+  // Bar-end weights, brake levers and mirror stalks mounted off the handlebar
+  for (const side of [-1, 1]) {
+    const barEnd = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.07, 10),
+      chromeMat
+    );
+    barEnd.rotation.z = Math.PI / 2;
+    barEnd.position.set(side * 0.37, 1.02, -0.45);
+    hudCluster3D.add(barEnd);
+
+    const lever = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.008, 0.016),
+      chromeMat
+    );
+    lever.position.set(side * 0.27, 1.03, -0.40);
+    lever.rotation.y = side * 0.22;
+    hudCluster3D.add(lever);
+
+    const stalk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.006, 0.006, 0.17, 6),
+      metalMat
+    );
+    stalk.position.set(side * 0.33, 1.15, -0.42);
+    stalk.rotation.z = side * -0.42;
+    hudCluster3D.add(stalk);
+  }
+
+  // Small tinted flyscreen / visor above the pod
+  const windshieldGlassMat = new THREE.MeshBasicMaterial({
+    color: 0xcfe8ff,
+    transparent: true,
+    opacity: 0.08,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const flyscreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.36, 0.22),
+    windshieldGlassMat
+  );
+  flyscreen.position.set(0, 1.3, -0.53);
+  flyscreen.rotation.x = -0.5;
+  group.add(flyscreen);
+
+  // Mirrors share the rear-view render target / software canvas
+  let mirrorRT: THREE.WebGLRenderTarget | null = null;
+  let mirrorCam: THREE.PerspectiveCamera | null = null;
+  let mirrorCanvas: HTMLCanvasElement | null = null;
+  let mirrorCtx: CanvasRenderingContext2D | null = null;
+  let mirrorTex: THREE.CanvasTexture | null = null;
+  if (isSoftwareGl) {
+    mirrorCanvas = document.createElement('canvas');
+    mirrorCanvas.width = 256;
+    mirrorCanvas.height = 128;
+    mirrorCtx = mirrorCanvas.getContext('2d')!;
+    mirrorTex = new THREE.CanvasTexture(mirrorCanvas);
+    mirrorTex.colorSpace = THREE.SRGBColorSpace;
+  } else {
+    mirrorRT = new THREE.WebGLRenderTarget(256, 128, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+    });
+    mirrorCam = new THREE.PerspectiveCamera(48, 2.2, 0.5, 550);
+    mirrorCam.position.set(0, 1.5, 0.35);
+    mirrorCam.lookAt(0, 1.42, 45);
+  }
+  const mirrorMap = isSoftwareGl ? mirrorTex! : mirrorRT!.texture;
+  const rearMirrorMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: mirrorMap,
+    roughness: 0.08,
+    metalness: 0.15,
+    emissive: 0xffffff,
+    emissiveMap: mirrorMap,
+    emissiveIntensity: isSoftwareGl ? 0.35 : 0.48,
+  });
+  const orvmMirrorMat = rearMirrorMat.clone();
+
+  const mirrorGroup = new THREE.Group();
+  mirrorGroup.position.set(0, 0, 0);
+  for (const side of [-1, 1]) {
+    const glass = new THREE.Mesh(new THREE.CircleGeometry(0.05, 18), rearMirrorMat);
+    glass.position.set(side * 0.34, 1.24, -0.4);
+    glass.rotation.y = side * 0.5;
+    mirrorGroup.add(glass);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.052, 0.006, 6, 18),
+      podShellMat
+    );
+    rim.position.copy(glass.position);
+    rim.rotation.y = glass.rotation.y;
+    mirrorGroup.add(rim);
+  }
+  group.add(mirrorGroup);
+
+  // Empty pivots keep the shared update path (wheel turn / wiper sweep) harmless
+  const steeringWheelPivot = new THREE.Group();
+  const wiperLeftPivot = new THREE.Group();
+  const wiperRightPivot = new THREE.Group();
+  group.add(steeringWheelPivot);
+
+  return {
+    group,
+    vehicleId: 'bike',
+    hudCluster3D,
+    dialNeedles: {
+      speed: bikeSpeedDial.needlePivot,
+      tach: new THREE.Group(),
+      fuel: new THREE.Group(),
+    },
+    steeringWheelPivot,
+    wiperLeftPivot,
+    wiperRightPivot,
+    mirrorGroup,
+    baseMirrorPos: mirrorGroup.position.clone(),
+    windshieldGlassMat,
+    clusterCanvas,
+    clusterCtx,
+    clusterTex,
+    rearMirrorMat,
+    orvmMirrorMat,
+    mirrorRT,
+    mirrorCam,
+    mirrorCanvas,
+    mirrorCtx,
+    mirrorTex,
+    lastClusterKey: '',
+    frameCounter: 0,
+    lastSwMirrorMs: 0,
+    dispose: () => {
+      clusterTex.dispose();
+      clusterMat.dispose();
+      metalMat.dispose();
+      gripMat.dispose();
+      podShellMat.dispose();
+      bikeNeedleMat.dispose();
+      bikeSpeedDial.faceTexture.dispose();
+      bikeSpeedDial.faceMaterial.dispose();
+      rearMirrorMat.dispose();
+      orvmMirrorMat.dispose();
+      windshieldGlassMat.dispose();
+      mirrorRT?.dispose();
+      mirrorTex?.dispose();
+      mirrorCam?.removeFromParent();
+      group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+      });
+    },
+  };
+}
+
+export function createPlayerCockpit(
+  mats: MaterialLibrary,
+  isSoftwareGl: boolean,
+  vehicleId: PlayerVehicleId = 'suv'
+): PlayerCockpit {
+  if (vehicleId === 'bike') {
+    return createBikeCockpit(mats, isSoftwareGl);
+  }
+  const profile = getVehicleCockpitProfile(vehicleId);
+  const group = new THREE.Group();
   group.name = 'PlayerRhdCockpit';
   const hudCluster3D = new THREE.Group();
   hudCluster3D.name = 'CockpitHudCluster3D';
+  hudCluster3D.scale.set(profile.dashScaleX, profile.dashScaleY, profile.dashScaleZ);
+  hudCluster3D.position.set(0, profile.dashOffsetY, profile.dashOffsetZ);
   group.add(hudCluster3D);
 
   const { diffuse: dashTex, roughness: dashRoughTex } = makeDashboardGrainTextures();
@@ -535,6 +907,29 @@ export function createPlayerCockpit(
   clusterScreen.rotation.x = -0.10;
   hudCluster3D.add(clusterScreen);
 
+  // 2b. Live physical analog gauge pods (tach / speed / fuel) with real needle pivots
+  const dialNeedleMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    emissive: 0x7c2d12,
+    emissiveIntensity: 0.6,
+    roughness: 0.35,
+  });
+  const analogDials = [
+    buildAnalogDial(0.082, 'TACH', 8, 'x1000 rpm', 0.82, dialNeedleMat, silverTrimMat),
+    buildAnalogDial(0.082, 'SPEED', 160, 'km/h', 0.85, dialNeedleMat, silverTrimMat),
+    buildAnalogDial(0.082, 'FUEL', 1, 'tank', 0.9, dialNeedleMat, silverTrimMat),
+  ];
+  analogDials.forEach((dial, i) => {
+    dial.group.position.set(
+      (-0.34 + i * 0.19) * profile.dashScaleX,
+      1.0 * profile.dashScaleY + profile.dashOffsetY,
+      -0.585 + profile.dashOffsetZ
+    );
+    dial.group.rotation.x = -0.08;
+    dial.group.scale.setScalar(profile.dashScaleX);
+    group.add(dial.group);
+  });
+
   // 3. Silver-Trimmed Horizontal AC Vents proud on lower-upper dash fascia
   const addAcVent = (vx: number, vy: number, vz: number, vw: number, vh: number, rotY = 0) => {
     const ventGroup = new THREE.Group();
@@ -584,6 +979,7 @@ export function createPlayerCockpit(
   const steeringWheelPivot = new THREE.Group();
   steeringWheelPivot.position.set(0.38, 1.01, -0.34);
   steeringWheelPivot.rotation.x = -0.34;
+  steeringWheelPivot.scale.setScalar(Math.max(0.01, profile.steeringWheelScale));
 
   const rim = new THREE.Mesh(
     new THREE.TorusGeometry(0.172, 0.019, 14, 36),
@@ -695,6 +1091,7 @@ export function createPlayerCockpit(
   const wiperMount = new THREE.Group();
   wiperMount.position.set(0, wiperCfg.mountY, wiperCfg.mountZ);
   wiperMount.rotation.x = wiperCfg.rakeRad;
+  wiperMount.visible = profile.hasWipers;
   group.add(wiperMount);
 
   const buildWiperPivot = (pivotX: number, armLen: number): THREE.Group => {
@@ -763,7 +1160,7 @@ export function createPlayerCockpit(
 
   // Hanging center interior rear-view mirror (tucked high under slim headliner)
   const mirrorGroup = new THREE.Group();
-  mirrorGroup.position.set(mirrorCfg.x, mirrorCfg.y, mirrorCfg.z);
+  mirrorGroup.position.set(mirrorCfg.x, mirrorCfg.y + profile.mirrorYOffset, mirrorCfg.z);
   mirrorGroup.lookAt(mirrorCfg.lookAtX, mirrorCfg.lookAtY, mirrorCfg.lookAtZ);
 
   const mirrorStem = new THREE.Mesh(
@@ -817,7 +1214,13 @@ export function createPlayerCockpit(
 
   return {
     group,
+    vehicleId,
     hudCluster3D,
+    dialNeedles: {
+      speed: analogDials[1].needlePivot,
+      tach: analogDials[0].needlePivot,
+      fuel: analogDials[2].needlePivot,
+    },
     steeringWheelPivot,
     wiperLeftPivot,
     wiperRightPivot,
@@ -843,6 +1246,11 @@ export function createPlayerCockpit(
       fritTex.dispose();
       clusterTex.dispose();
       clusterMat.dispose();
+      dialNeedleMat.dispose();
+      for (const dial of analogDials) {
+        dial.faceTexture.dispose();
+        dial.faceMaterial.dispose();
+      }
       dashMat.dispose();
       lowerDashMat.dispose();
       leatherMat.dispose();
@@ -853,6 +1261,7 @@ export function createPlayerCockpit(
       orvmMirrorMat.dispose();
       mirrorRT?.dispose();
       mirrorTex?.dispose();
+      mirrorCam?.removeFromParent();
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.geometry.dispose();
@@ -891,6 +1300,12 @@ export function updatePlayerCockpit(
     m.visible = !isCockpit;
   }
   if (!isCockpit) return;
+
+  // Physical analog gauge needles (always visible on the dash, independent of the digital cluster toggle)
+  const gauge = computeAnalogGaugeFractions(state.speedKmh, state.odometerKm);
+  cockpit.dialNeedles.speed.rotation.z = analogNeedleAngleRad(gauge.speed);
+  cockpit.dialNeedles.tach.rotation.z = analogNeedleAngleRad(gauge.tach);
+  cockpit.dialNeedles.fuel.rotation.z = analogNeedleAngleRad(gauge.fuel);
 
   if (show3dCluster) {
     // Steering wheel rotation (right steerAngle > 0 turns clockwise)

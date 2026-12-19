@@ -1,5 +1,6 @@
 ﻿import * as THREE from 'three';
 import { haversineKm } from '../sim/mathModels';
+import { type GeographicRoute, type GeoPoint, isGeoPoint, GEOGRAPHIC_WORLD_SCALE } from './geographicRoute';
 import type {
   FlyoverCrossing,
   JunctionOption,
@@ -65,6 +66,8 @@ export interface PanRouteSegmentDef {
   features: RoadFeature[];
   signs: RoadSign[];
   nextOptions: JunctionOption[];
+  simSpeedScale?: number;
+  geoPoints?: GeoPoint[];
 }
 
 export interface CustomPanRoutePlan {
@@ -83,6 +86,7 @@ export interface CustomPanRoutePlan {
   alternateEnd?: PanCity;
   alternateFrom?: PanCity;
   alternateRealKm?: number;
+  geographicSource?: 'osrm';
 }
 
 interface CitySeed {
@@ -188,10 +192,59 @@ for (const city of PAN_NORTH_INDIA_CITIES) {
   CITY_BY_ID.set(city.id, city);
 }
 
+interface PreparedPanPath {
+  path: PanCity[];
+  cum: number[];
+  totalKm: number;
+}
+
+// The city graph is immutable, so planned paths (and their cumulative km) are
+// memoized. Terrain generation queries thousands of points per frame of build;
+// without this each query re-ran Dijkstra over the whole network.
+const panPathCache = new Map<string, PreparedPanPath>();
+
+function storePanPath(path: PanCity[]): PreparedPanPath {
+  const cum = pathCumulativeKm(path);
+  const prepared: PreparedPanPath = {
+    path,
+    cum,
+    totalKm: Math.max(1e-6, cum[cum.length - 1]),
+  };
+  panPathCache.set(`${path[0].id}:${path[path.length - 1].id}`, prepared);
+  return prepared;
+}
+
+function getPreparedPanPath(start: PanCity, end: PanCity): PreparedPanPath {
+  const key = `${start.id}:${end.id}`;
+  const cached = panPathCache.get(key);
+  if (cached) return cached;
+  getPanRouteCityPath(start, end);
+  return panPathCache.get(key) ?? storePanPath([start, end]);
+}
+
 export function getPanCityById(id: string): PanCity {
   const city = CITY_BY_ID.get(id);
   if (!city) throw new Error(`Unknown Pan-North city: ${id}`);
   return city;
+}
+
+/**
+ * Undirected, de-duplicated highway adjacency edges for the whole Pan-North
+ * India city graph. Used by the integrated planner map so every corridor of
+ * the network is visible at once, not just the selected route.
+ */
+export function getPanCityLinks(): Array<[string, string]> {
+  const seen = new Set<string>();
+  const links: Array<[string, string]> = [];
+  for (const [a, neighbours] of Object.entries(CITY_LINKS)) {
+    for (const b of neighbours) {
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      links.push([a, b]);
+    }
+  }
+  return links;
 }
 
 export function hermiteStep(t: number): number {
@@ -213,7 +266,9 @@ export function getPanRouteCityPath(
 ): PanCity[] {
   const s = resolvePanCity(start);
   const e = resolvePanCity(end);
-  if (s.id === e.id) return [s];
+  const cached = panPathCache.get(`${s.id}:${e.id}`);
+  if (cached) return cached.path;
+  if (s.id === e.id) return storePanPath([s]).path;
 
   const dist = new Map<string, number>();
   const prev = new Map<string, string>();
@@ -247,7 +302,7 @@ export function getPanRouteCityPath(
   }
 
   if (!prev.has(e.id)) {
-    return [s, e];
+    return storePanPath([s, e]).path;
   }
   const ids: string[] = [e.id];
   let cur = e.id;
@@ -258,7 +313,7 @@ export function getPanRouteCityPath(
     ids.unshift(p);
     cur = p;
   }
-  return ids.map((id) => CITY_BY_ID.get(id) ?? s);
+  return storePanPath(ids.map((id) => CITY_BY_ID.get(id) ?? s)).path;
 }
 
 function pathCumulativeKm(path: PanCity[]): number[] {
@@ -389,10 +444,8 @@ export function interpolatePanRouteAtU(
   const s = resolvePanCity(start);
   const e = resolvePanCity(end);
   const uc = Math.max(0, Math.min(1, u));
-  const path = getPanRouteCityPath(s, e);
+  const { path, cum, totalKm: total } = getPreparedPanPath(s, e);
   if (path.length === 1) return sampleFromCity(path[0]);
-  const cum = pathCumulativeKm(path);
-  const total = cum[cum.length - 1];
   const target = uc * total;
   let i = 0;
   while (i < path.length - 2 && cum[i + 1] < target) i++;
@@ -828,6 +881,70 @@ export function computePanRouteSummary(
   return plan;
 }
 
+/** Fit an OSM route into the simulator's compressed world while retaining its road shape.
+ * Travel distance uses the routing provider's metric distance. */
+export function applyGeographicRoute(plan: CustomPanRoutePlan, route: GeographicRoute): CustomPanRoutePlan {
+  if (route.source !== 'osrm' || route.points.length < 5 || !route.points.every(isGeoPoint) || !Number.isFinite(route.distanceM) || route.distanceM <= 0) return plan;
+  const origin = route.points[0];
+  const [ox, oy, oz] = worldPointFromSample(sampleFromCity(plan.start));
+  const scale = GEOGRAPHIC_WORLD_SCALE;
+  const pace = route.distanceM * scale / (Math.max(1, plan.targetMinutes) * 60 * 75 * 0.48);
+  const lonMeters = 111320 * Math.cos(origin.lat * Math.PI / 180);
+  const segments = plan.segments.slice(0, 4).map((seg, k) => {
+    const start = Math.round(k * (route.points.length - 1) / 4);
+    const end = Math.round((k + 1) * (route.points.length - 1) / 4);
+    const pts = route.points.slice(start, end + 1);
+    const height = (i: number) => pts[i].elevationM ?? lerp(plan.start.elevation_m, plan.end.elevation_m, (start + i) / (route.points.length - 1));
+    const points: [number, number, number][] = pts.map((p, i) => [
+      ox + (p.lon - origin.lon) * lonMeters * scale,
+      oy + (height(i) - (route.points[0].elevationM ?? plan.start.elevation_m)) * 0.14,
+      oz - (p.lat - origin.lat) * 111320 * scale,
+    ]);
+    return { ...seg, points, geoPoints: pts, gpsStart: [pts[0].lat, pts[0].lon] as [number, number],
+      gpsEnd: [pts[pts.length - 1].lat, pts[pts.length - 1].lon] as [number, number],
+      elevStartM: height(0), elevEndM: height(pts.length - 1),
+      realKm: route.distanceM / 4000, simSpeedScale: pace,
+      nextOptions: k < 3 ? seg.nextOptions.filter(o => o.targetSegmentId === `pan_leg_${k + 2}`) : [],
+    };
+  });
+  const elevations = route.points.map(p => p.elevationM).filter((h): h is number => h != null && Number.isFinite(h));
+  const gain = elevations.reduce((sum, h, i) => sum + (i ? Math.max(0, h - elevations[i - 1]) : 0), 0);
+  return { ...plan, segments, isCanonicalGurugramKasauli: false, geographicSource: 'osrm',
+    peakElevationM: elevations.length ? Math.round(Math.max(...elevations)) : plan.peakElevationM,
+    elevationGainM: elevations.length ? Math.round(gain) : plan.elevationGainM,
+    roadKm: Number((route.distanceM / 1000).toFixed(2)), alternateEnd: undefined, alternateFrom: undefined };
+}
+
+/**
+ * Approximate inverse of the compressed world projection used by the pan-North
+ * map: 1 degree longitude = 3000 world units, 1 degree latitude = 800 units
+ * (north = -Z, east = +X), anchored on Delhi (77.0E, 30.0N).
+ */
+export function panWorldToApproxGeo(x: number, z: number): { lat: number; lon: number } {
+  return { lat: 30.0 - z / 800, lon: 77.0 + x / 3000 };
+}
+
+/**
+ * Continuous regional elevation surface (metres ASL) interpolated from the real
+ * city coordinates and surveyed elevations. Inverse-square weighting keeps the
+ * nearest city dominant while letting neighbouring ranges pull the field up or
+ * down smoothly, so terrain around a route reflects actual North India
+ * topography (Gangetic plain floor, Shivalik foothills, Himalayan massifs,
+ * Aravalli cuestas) rather than only the road directly beneath the vehicle.
+ */
+export function panRegionalElevationM(x: number, z: number): number {
+  const { lat, lon } = panWorldToApproxGeo(x, z);
+  let weighted = 0;
+  let total = 0;
+  for (const city of PAN_NORTH_INDIA_CITIES) {
+    const d = haversineKm(lat, lon, city.lat, city.lon);
+    const w = 1 / (d * d + 36);
+    weighted += city.elevation_m * w;
+    total += w;
+  }
+  return total > 0 ? weighted / total : 0;
+}
+
 export interface PanRouteState {
   routeId: string;
   start: PanCity;
@@ -869,9 +986,8 @@ export function getRouteStateAtDistance(routeId: string, distanceKm: number): Pa
   const [startId, endId] = parsePanRouteId(routeId);
   const start = getPanCityById(startId);
   const end = getPanCityById(endId);
-  const path = getPanRouteCityPath(start, end);
-  const cum = pathCumulativeKm(path);
-  const totalKm = Math.max(0.001, cum[cum.length - 1] * 1.08);
+  const { path, cum, totalKm: pathKm } = getPreparedPanPath(start, end);
+  const totalKm = Math.max(0.001, pathKm * 1.08);
   const clampedKm = Math.max(0, Math.min(totalKm, distanceKm));
   const progress = clampedKm / totalKm;
   const sample = interpolatePanRouteAtU(start, end, progress);

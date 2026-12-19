@@ -6,6 +6,7 @@ import {
   MaterialLibrary,
 } from './materials';
 import type { InterchangeStyle } from './routeGraph';
+import { VEHICLE_CATALOG, type PlayerVehicleId } from '../sim/vehicleCatalog';
 
 export type TrafficVehicleKind =
   | 'sedan'
@@ -18,9 +19,12 @@ export type TrafficVehicleKind =
 
 export interface PlayerCarMesh {
   group: THREE.Group;
+  setVehicle: (id: PlayerVehicleId) => void;
   wheels: THREE.Group[];
   frontPivots: THREE.Group[];
   exteriorCabinMeshes: THREE.Object3D[];
+  /** Helmeted rider body on the motorcycle exterior (hidden in the first-person bike view). */
+  bikeRider: THREE.Object3D | null;
   brakeLights: THREE.MeshStandardMaterial;
   leftIndicatorMat: THREE.MeshStandardMaterial;
   rightIndicatorMat: THREE.MeshStandardMaterial;
@@ -187,6 +191,7 @@ export function createPlayerCar(mats: MaterialLibrary): PlayerCarMesh {
   cockpitHoodMesh.position.set(0, hoodCfg.meshY, hoodCfg.meshZ);
   cockpitHoodMesh.rotation.x = hoodCfg.meshRotX;
   group.add(cockpitHoodMesh);
+  exteriorCabinMeshes.push(cockpitHoodMesh);
 
   const engineBayShield = new THREE.Mesh(
     new THREE.BoxGeometry(hoodCfg.shieldW, hoodCfg.shieldH, hoodCfg.shieldL),
@@ -194,6 +199,7 @@ export function createPlayerCar(mats: MaterialLibrary): PlayerCarMesh {
   );
   engineBayShield.position.set(0, hoodCfg.shieldY, hoodCfg.shieldZ);
   group.add(engineBayShield);
+  exteriorCabinMeshes.push(engineBayShield);
 
   // Contoured hood power dome & exterior parked wipers (hidden in cockpit mode in favor of animated cowl wipers)
   const hoodBulge = new THREE.Mesh(
@@ -203,6 +209,7 @@ export function createPlayerCar(mats: MaterialLibrary): PlayerCarMesh {
   hoodBulge.position.set(0, hoodCfg.bulgeY, hoodCfg.bulgeZ);
   hoodBulge.rotation.x = hoodCfg.bulgeRotX;
   group.add(hoodBulge);
+  exteriorCabinMeshes.push(hoodBulge);
 
   for (const wx of [-0.26, 0.24]) {
     const wiper = new THREE.Mesh(
@@ -475,11 +482,28 @@ export function createPlayerCar(mats: MaterialLibrary): PlayerCarMesh {
     if (isFront) frontPivots.push(pivot);
   }
 
+  const exterior = new THREE.Group();
+  for (const child of [...group.children]) exterior.add(child);
+  group.add(exterior);
+  // Headlight rig stays on the shared root so the bike is also lit at night.
+  group.add(headlightRigPivot);
+  const bike = createTrafficCar(0x287e9a, 'motorcycle', mats);
+  bike.visible = false;
+  group.add(bike);
+  const bikeRider = bike.getObjectByName('traffic_rider') ?? null;
+  const setVehicle = (id: PlayerVehicleId) => {
+    const spec = VEHICLE_CATALOG[id];
+    exterior.visible = id !== 'bike';
+    bike.visible = id === 'bike';
+    exterior.scale.set(spec.widthScale, spec.heightScale, spec.lengthScale);
+  };
   return {
     group,
+    setVehicle,
     wheels,
     frontPivots,
     exteriorCabinMeshes,
+    bikeRider,
     brakeLights,
     leftIndicatorMat,
     rightIndicatorMat,
@@ -584,21 +608,24 @@ export function createTrafficCar(
     tail.position.set(0, 0.72, 0.74);
     g.add(tail);
 
-    // Helmeted rider in grey t-shirt & dark jeans
+    // Helmeted rider in grey t-shirt & dark jeans (named so the player's bike can
+    // hide the rider in first-person cockpit view without touching the bike itself)
+    const rider = new THREE.Group();
+    rider.name = 'traffic_rider';
     const torso = new THREE.Mesh(
       new THREE.BoxGeometry(0.42, 0.54, 0.26),
       new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.85 })
     );
     torso.position.set(0, 1.24, 0.08);
     torso.rotation.x = 0.22;
-    g.add(torso);
+    rider.add(torso);
 
     const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88 });
     for (const lx of [-0.15, 0.15]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 0.18), legMat);
       leg.position.set(lx, 0.76, 0.05);
       leg.rotation.x = -0.35;
-      g.add(leg);
+      rider.add(leg);
     }
 
     const helmet = new THREE.Mesh(
@@ -606,14 +633,15 @@ export function createTrafficCar(
       new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.25, metalness: 0.4 })
     );
     helmet.position.set(0, 1.62, -0.02);
-    g.add(helmet);
+    rider.add(helmet);
 
     const visor = new THREE.Mesh(
       new THREE.BoxGeometry(0.24, 0.09, 0.14),
       mats.darkGlass
     );
     visor.position.set(0, 1.62, -0.1);
-    g.add(visor);
+    rider.add(visor);
+    g.add(rider);
     return g;
   }
 

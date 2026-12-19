@@ -26,6 +26,8 @@ import {
 } from './collisionSystem';
 import { computeInstantFuelEfficiencyKmPerL } from '../ui/routeStatsLogic';
 import { evaluateFrenetSerretAt } from '../world/panNorthIndiaRoute';
+import { VEHICLE_CATALOG, type PlayerVehicleId } from './vehicleCatalog';
+import { GEOGRAPHIC_WORLD_SCALE } from '../world/geographicRoute';
 
 export type WeatherMode = 'auto' | 'live' | 'summer' | 'monsoon' | 'golden' | 'winter';
 export type TimeOfDayMode = 'dawn' | 'day' | 'golden' | 'dusk' | 'night';
@@ -64,6 +66,7 @@ export interface DriveControlsInput {
 }
 
 export interface VehicleConfig {
+  vehicleId?: PlayerVehicleId;
   speedLimitEnforced: boolean;
   customMaxSpeedKmh: number;
   weatherMode: WeatherMode;
@@ -437,8 +440,16 @@ export function stepPlayerVehicle(
   const grip = getWeatherGripMultiplier(config.weatherMode, config.liveGripMultiplier);
 
   const preSample = network.sampleAtS(seg.id, state.s);
+  const physicalKappa = preSample.kappa * (seg.geoPoints ? GEOGRAPHIC_WORLD_SCALE : 1);
+  let localRealSlope = ((seg.elevEndM - seg.elevStartM) / Math.max(250, seg.realKm * 1000));
+  if (seg.geoPoints) {
+    const a = Math.max(0, state.s - 2), b = Math.min(seg.worldLength, state.s + 2);
+    const low = network.getGpsAtPosition(seg.id, a / seg.worldLength).elevationM;
+    const high = network.getGpsAtPosition(seg.id, b / seg.worldLength).elevationM;
+    localRealSlope = (high - low) / Math.max(1, (b - a) / GEOGRAPHIC_WORLD_SCALE);
+  }
   const realSlopeSin = THREE.MathUtils.clamp(
-    ((seg.elevEndM - seg.elevStartM) / Math.max(250, seg.realKm * 1000)) * state.tripDirection,
+    localRealSlope * state.tripDirection,
     -0.16,
     0.16
   );
@@ -448,12 +459,12 @@ export function stepPlayerVehicle(
     0.14
   );
   const gradeRadians = Math.asin(
-    THREE.MathUtils.clamp(realSlopeSin * 0.65 + localSplineSin * 0.35, -0.18, 0.18)
+    THREE.MathUtils.clamp(seg.geoPoints ? realSlopeSin : realSlopeSin * 0.65 + localSplineSin * 0.35, -0.18, 0.18)
   );
 
   const bankTilt = computeRoadBankAngleRad(seg, state.s);
   state.recommendedCurveSpeedKmh = computeSafeCurveSpeedKmh(
-    preSample.kappa * 1.5,
+    physicalKappa * 1.5,
     grip,
     bankTilt
   );
@@ -512,8 +523,8 @@ export function stepPlayerVehicle(
     surfaceGrip: grip,
     brakeTempC: state.brakeTempC,
     dt,
-    massKg: 1680,
-    maxDriveForceN: seg.roadClass === 'expressway' ? 8400 : 7200,
+    massKg: VEHICLE_CATALOG[config.vehicleId ?? 'suv'].massKg,
+    maxDriveForceN: VEHICLE_CATALOG[config.vehicleId ?? 'suv'].driveForceN * (seg.roadClass === 'expressway' ? 1.08 : 0.92),
   });
 
   state.gradientPct = Number(longOut.gradientPct.toFixed(1));
@@ -533,10 +544,10 @@ export function stepPlayerVehicle(
   const isLoopRamp =
     seg.surfaceVariant === 'loop_ramp' ||
     seg.surfaceVariant === 'exit_slip' ||
-    Math.abs(preSample.kappa) > 0.005;
+    Math.abs(physicalKappa) > 0.005;
   const rampHandling = computeRampHandlingParams({
     isLoopRamp,
-    curvatureKappa: preSample.kappa,
+    curvatureKappa: physicalKappa,
     speedKmh: state.speedKmh,
     grip,
     bankAngleRad: bankTilt,
@@ -556,7 +567,7 @@ export function stepPlayerVehicle(
         ? THREE.MathUtils.clamp(input.trackpadSteerBias ?? 0, -1, 1)
         : autoSteer;
   const roadBicycleHint = computeBicycleSteerAngleRad(
-    preSample.kappa * state.tripDirection,
+    physicalKappa * state.tripDirection,
     Math.abs(state.speedKmh) / 3.6
   );
   const speedRatio = Math.min(1, Math.abs(state.speedKmh) / 35);

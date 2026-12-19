@@ -26,3 +26,10 @@
 - `npx --yes tsx --test src/**/*.test.ts` — Unit tests for physics, geofenced weather, GPS alerts, elevation profile, and HUD logic.
 - `npm run lint` (`tsc --noEmit`) — Strict TypeScript check.
 - `npm run build` (`vite build`) — Production bundle check.
+
+## Deployment
+- Vercel project: `ncr-to-kasauli` (org `garvitshimla12-6399s-projects`), linked via `delhi-india-game/.vercel/project.json`.
+- Deploy: `cd delhi-india-game; vercel --prod`.
+- Serverless entry: `api/index.ts` exports `createApp()` from `server.ts`; `vercel.json` rewrites all traffic to it and bundles `dist/**`.
+- Environment variable names live in `.env.example`; set real values locally in `.env` and on Vercel with `vercel env add <NAME>`. Never commit secrets.
+- Commit every milestone to Git before deploying so the Vercel build always matches a known-good revision.

@@ -3700,6 +3700,26 @@ body.night-shield-active .cockpit-brake-pod {
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
+.pan-route-map {
+  width: 100%;
+  max-width: 420px;
+  display: block;
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 9px;
+}
+
+.pan-preview-scrub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #cbd5e1;
+  font-size: 11px;
+}
+
+.pan-preview-scrub input { accent-color: #38bdf8; flex: 1; }
+.pan-preview-scrub output { color: #86efac; }
+
 /* Bottom Dock Progress Scrubber */
 .dock-scrubber-pill {
   display: inline-flex;
@@ -3732,3 +3752,10 @@ body.night-shield-active .cockpit-brake-pod {
 
 
 
+.pan-media-controls { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+.pan-place-media { display: grid; gap: 0.5rem; font-size: 0.75rem; }
+.pan-place-media figure { margin: 0.35rem 0; }
+.pan-place-media img, .pan-place-media video { width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px; }
+.pan-place-media a { color: #93c5fd; overflow-wrap: anywhere; }
+.google-route-preview iframe { width: 100%; height: 210px; border: 0; border-radius: 8px; margin-top: 0.5rem; }
+.google-route-preview a { color: #93c5fd; }
