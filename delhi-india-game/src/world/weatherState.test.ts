@@ -8,7 +8,45 @@ import {
   createDefaultShivalikTopo,
   mapLiveWeatherToVisualProfile,
   resolveGeofencedMicroClimate,
+  smoothMicroClimate,
 } from './weatherState';
+
+test('smoothMicroClimate eases geofence crossings instead of flipping in seconds', () => {
+  const rainyHills = resolveGeofencedMicroClimate({
+    elevationM: 1900,
+    segmentId: 'himalayan_expy_dharampur',
+    timeOfDayHours: 15,
+    season: 'monsoon',
+  });
+  const dryPlains = resolveGeofencedMicroClimate({
+    elevationM: 220,
+    segmentId: 'spr_gurugram',
+    timeOfDayHours: 15,
+    season: 'spring_premonsoon',
+  });
+
+  assert.deepEqual(smoothMicroClimate(null, rainyHills, 5), rainyHills);
+  assert.deepEqual(smoothMicroClimate(rainyHills, dryPlains, 0), dryPlains);
+
+  const eased = smoothMicroClimate(rainyHills, dryPlains, 3);
+  const lo = Math.min(rainyHills.rainIntensity, dryPlains.rainIntensity);
+  const hi = Math.max(rainyHills.rainIntensity, dryPlains.rainIntensity);
+  assert.ok(eased.rainIntensity >= lo - 1e-9 && eased.rainIntensity <= hi + 1e-9);
+  assert.ok(
+    Math.abs(eased.rainIntensity - dryPlains.rainIntensity) <
+      Math.abs(rainyHills.rainIntensity - dryPlains.rainIntensity) + 1e-9
+  );
+
+  const settled = smoothMicroClimate(rainyHills, dryPlains, 180);
+  assert.ok(Math.abs(settled.rainIntensity - dryPlains.rainIntensity) < 1e-3);
+  assert.ok(Math.abs(settled.visibilityMeters - dryPlains.visibilityMeters) < 1);
+
+  // A short dry excursion never instantly kills an active rain state.
+  const damp = { ...rainyHills, isRaining: true, rainIntensity: 0.6 };
+  const blip = smoothMicroClimate(damp, { ...dryPlains, isRaining: false, rainIntensity: 0 }, 0.5);
+  assert.equal(blip.isRaining, true);
+  assert.ok(blip.rainIntensity > 0.3);
+});
 
 test('mapLiveWeatherToVisualProfile switches between monsoon rain, winter mist, and clear sun', () => {
   const rainy = {

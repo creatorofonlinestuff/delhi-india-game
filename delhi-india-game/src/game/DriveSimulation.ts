@@ -71,6 +71,7 @@ import {
   LiveShivalikWeather,
   mapLiveWeatherToVisualProfile,
   resolveGeofencedMicroClimate,
+  smoothMicroClimate,
   SeasonId,
   ShivalikTopoData,
 } from '../world/weatherState';
@@ -296,6 +297,7 @@ export class DriveSimulation extends xb.Script {
   private lastAltFactor = -1;
   private lastWeatherTimeHours = -999;
   private lastBiomeZone = '';
+  private lastWeatherSyncMs = 0;
   private currentMicroClimate: GeofencedMicroClimate | null = null;
   private headlightsActive = false;
   private headlightBeamMode: HeadlightBeamMode = 'auto';
@@ -1860,7 +1862,16 @@ export class DriveSimulation extends xb.Script {
     const altFactor = THREE.MathUtils.clamp((effectiveElevM - 250) / 1100, 0, 1);
     const micro = this.computeCurrentMicroClimate();
     const prevZone = this.lastBiomeZone;
-    this.currentMicroClimate = micro;
+    // Ease visual weather fields over ~14 s so geofence crossings never flip
+    // between rain and dry in two seconds.
+    const nowSyncMs = performance.now();
+    const dtWeatherS = this.lastWeatherSyncMs > 0 ? (nowSyncMs - this.lastWeatherSyncMs) / 1000 : 0;
+    this.lastWeatherSyncMs = nowSyncMs;
+    this.currentMicroClimate = smoothMicroClimate(
+      this.currentMicroClimate ?? null,
+      micro,
+      dtWeatherS
+    );
 
     const timeDelta = Math.abs(
       this.playerState.timeOfDayHours - this.lastWeatherTimeHours

@@ -214,6 +214,49 @@ export interface DistantRidgeAtmosphere {
   ridgeLightScale: number;
 }
 
+const MICROCLIMATE_SMOOTH_TAU_S = 14;
+
+/**
+ * Exponential temporal smoothing of geofenced micro-climate fields. Crossing a
+ * zone boundary no longer flips rain/fog in two seconds: intensities ease over
+ * roughly half a minute, while categorical labels switch only once the eased
+ * values agree. Physics grip stays deterministic on the target state.
+ */
+export function smoothMicroClimate(
+  previous: GeofencedMicroClimate | null,
+  next: GeofencedMicroClimate,
+  dtSeconds: number
+): GeofencedMicroClimate {
+  if (!previous || !(dtSeconds > 0)) return next;
+  const k = 1 - Math.exp(-dtSeconds / MICROCLIMATE_SMOOTH_TAU_S);
+  const mix = (a: number, b: number) => a + (b - a) * k;
+
+  const rainIntensity = mix(previous.rainIntensity, next.rainIntensity);
+  const isRaining =
+    next.isRaining || (previous.isRaining && rainIntensity > 0.08);
+
+  return {
+    ...next,
+    isRaining,
+    rainIntensity,
+    mistBandStrength: mix(previous.mistBandStrength, next.mistBandStrength),
+    fogDensityBoost: mix(previous.fogDensityBoost, next.fogDensityBoost),
+    cloudOpacity: mix(previous.cloudOpacity, next.cloudOpacity),
+    sunIntensityScale: mix(previous.sunIntensityScale, next.sunIntensityScale),
+    asphaltWetness: mix(previous.asphaltWetness, next.asphaltWetness),
+    outsideTempC: mix(previous.outsideTempC, next.outsideTempC),
+    visibilityMeters: mix(previous.visibilityMeters, next.visibilityMeters),
+    heatShimmerStrength: mix(previous.heatShimmerStrength, next.heatShimmerStrength),
+    tireSprayStrength: mix(previous.tireSprayStrength, next.tireSprayStrength),
+    gripMultiplier: mix(previous.gripMultiplier, next.gripMultiplier),
+    conditionLabel: isRaining
+      ? next.rainIntensity >= previous.rainIntensity
+        ? next.conditionLabel
+        : previous.conditionLabel
+      : next.conditionLabel,
+  };
+}
+
 const HILL_SEGMENTS = new Set([
   'himalayan_expy_dharampur',
   'kumarhatti_nahan_joharji',
