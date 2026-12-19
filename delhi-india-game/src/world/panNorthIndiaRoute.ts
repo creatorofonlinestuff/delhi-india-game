@@ -484,19 +484,27 @@ export function evaluateFrenetSerretAt(
   return { tangent, normal, binormal, superelevationRad: sup, curvatureKappa: kappa };
 }
 
+/** The one projection shared by the city graph, OSRM geometry and terrain. */
+export const PAN_WORLD_UNITS_PER_DEG_LON = 3000;
+export const PAN_WORLD_UNITS_PER_DEG_LAT = 800;
+export const PAN_WORLD_ANCHOR = { lat: 30.0, lon: 77.0 } as const;
+export const PAN_WORLD_ELEVATION_BASE_M = 252;
+export const PAN_WORLD_ELEVATION_SCALE = 0.14;
+
+export function panGeoToWorld(lat: number, lon: number, elevationM: number): [number, number, number] {
+  return [
+    (lon - PAN_WORLD_ANCHOR.lon) * PAN_WORLD_UNITS_PER_DEG_LON,
+    Math.max(0, (elevationM - PAN_WORLD_ELEVATION_BASE_M) * PAN_WORLD_ELEVATION_SCALE),
+    (PAN_WORLD_ANCHOR.lat - lat) * PAN_WORLD_UNITS_PER_DEG_LAT,
+  ];
+}
+
 function cityWorldPoint(city: PanCity): [number, number, number] {
-  const x = (city.lon - 77.0) * 3000;
-  const z = (30.0 - city.lat) * 800;
-  const y = Math.max(0, (city.elevation_m - 252) * 0.14);
-  return [x, y, z];
+  return panGeoToWorld(city.lat, city.lon, city.elevation_m);
 }
 
 function worldPointFromSample(s: PanInterpolatedSample): [number, number, number] {
-  return [
-    (s.lon - 77.0) * 3000,
-    Math.max(0, (s.elevationM - 252) * 0.14),
-    (30.0 - s.lat) * 800,
-  ];
+  return panGeoToWorld(s.lat, s.lon, s.elevationM);
 }
 
 function pickRoadClass(weights: PanBiomeWeights): RoadClass {
@@ -528,6 +536,90 @@ function cityNearestKm(path: PanCity[], cum: number[], km: number): PanCity {
   return best;
 }
 
+// ---------------------------------------------------------------------------
+// One Pan-North India map. Every highway edge between two cities has exactly
+// one canonical geometry, generated deterministically from the city graph and
+// cached forever. A drive is only a path through this map: two drives that
+// share a corridor ride the exact same vertices, so the world never changes
+// just because the user picked a different origin or destination.
+// ---------------------------------------------------------------------------
+const PAN_EDGE_SPACING_KM = 5;
+const panEdgeCache = new Map<string, [number, number, number][]>();
+
+function panEdgeSeed(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) / 4294967296) * Math.PI * 2;
+}
+
+function generatePanEdge(a: PanCity, b: PanCity): [number, number, number][] {
+  const km = haversineKm(a.lat, a.lon, b.lat, b.lon);
+  const count = Math.max(8, Math.min(56, Math.round(km / PAN_EDGE_SPACING_KM)));
+  const [sx, sy, sz] = cityWorldPoint(a);
+  const [ex, ey, ez] = cityWorldPoint(b);
+  const dx = ex - sx;
+  const dz = ez - sz;
+  const len = Math.hypot(dx, dz) || 1;
+  const perpX = -dz / len;
+  const perpZ = dx / len;
+  const seed = panEdgeSeed(a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`);
+  const amp = 5 + 140 * Math.min(1, (a.curvature_factor + b.curvature_factor) * 0.5);
+  const points: [number, number, number][] = [];
+  for (let i = 0; i <= count; i++) {
+    const f = i / count;
+    const envelope = Math.pow(Math.sin(Math.PI * f), 0.72);
+    const wiggle =
+      envelope *
+      amp *
+      (Math.sin(f * Math.PI * 2 + seed) * 0.55 +
+        Math.sin(f * Math.PI * 5.1 + seed * 1.7) * 0.3 +
+        Math.cos(f * Math.PI * 9.3 - seed * 0.9) * 0.15);
+    points.push([
+      sx + dx * f + perpX * wiggle,
+      sy + (ey - sy) * f,
+      sz + dz * f + perpZ * wiggle,
+    ]);
+  }
+  return points;
+}
+
+/** Canonical world-space vertices of one highway edge, oriented from → to. */
+export function panEdgeWorldPoints(fromId: string, toId: string): [number, number, number][] {
+  const from = getPanCityById(fromId);
+  const to = getPanCityById(toId);
+  const key = `${from.id}>${to.id}`;
+  const cached = panEdgeCache.get(key);
+  if (cached) return cached;
+  const [a, b] = from.id < to.id ? [from, to] : [to, from];
+  const baseKey = `${a.id}>${b.id}`;
+  let base = panEdgeCache.get(baseKey);
+  if (!base) {
+    base = generatePanEdge(a, b);
+    panEdgeCache.set(baseKey, base);
+  }
+  const oriented = from.id === a.id ? base : base.slice().reverse();
+  panEdgeCache.set(key, oriented);
+  return oriented;
+}
+
+/** The single global polyline for a city path, stitched from canonical edges. */
+export function panPathWorldPolyline(pathIds: string[]): [number, number, number][] {
+  if (pathIds.length === 0) return [];
+  if (pathIds.length === 1) return [cityWorldPoint(getPanCityById(pathIds[0]))];
+  const out: [number, number, number][] = [];
+  for (let i = 1; i < pathIds.length; i++) {
+    const edge = panEdgeWorldPoints(pathIds[i - 1], pathIds[i]);
+    for (let j = 0; j < edge.length; j++) {
+      if (j === 0 && out.length > 0) continue;
+      out.push(edge[j]);
+    }
+  }
+  return out;
+}
+
 function legPoints(
   path: PanCity[],
   cum: number[],
@@ -544,39 +636,18 @@ function legPoints(
   const startSample = samplePathAtKm(path, cum, uStart * totalKm).sample;
   const endSample = samplePathAtKm(path, cum, uEnd * totalKm).sample;
   const midSample = samplePathAtKm(path, cum, ((uStart + uEnd) * 0.5) * totalKm).sample;
-  const legKm = Math.abs(uEnd - uStart) * totalKm;
-  const subdivisions = Math.max(12, Math.min(34, Math.ceil(legKm / 5)));
-  const raw: Array<{ s: PanInterpolatedSample; f: number }> = [];
-  for (let i = 0; i <= subdivisions; i++) {
-    const f = i / subdivisions;
-    const u = lerp(uStart, uEnd, f);
-    raw.push({ s: samplePathAtKm(path, cum, u * totalKm).sample, f });
+  const polyline = panPathWorldPolyline(path.map((city) => city.id));
+  const n = polyline.length;
+  if (n < 2) {
+    const only: [number, number, number] = polyline[0] ?? cityWorldPoint(path[0]);
+    return { points: [only, only], startSample, endSample, midSample };
   }
-  const points: [number, number, number][] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const { s, f } = raw[i];
-    const [px, py, pz] = worldPointFromSample(s);
-    if (i === 0 || i === raw.length - 1) {
-      points.push([px, py, pz]);
-      continue;
-    }
-    // Add gentle deterministic lateral curvature scaled by local curvature factor.
-    const prev = raw[i - 1].s;
-    const next = raw[i + 1].s;
-    const tx = (next.lon - prev.lon) * 3000;
-    const tz = -(next.lat - prev.lat) * 800;
-    const tlen = Math.hypot(tx, tz) || 1;
-    const perpX = -tz / tlen;
-    const perpZ = tx / tlen;
-    const wiggle =
-      Math.pow(Math.sin(f * Math.PI), 0.62) *
-      THREE.MathUtils.clamp((s.elevationM - 250) / 1500, 0.08, 1) *
-      (5 + 120 * s.curvatureFactor) *
-      (Math.sin(f * Math.PI * 3.2 + legIndex * 1.7) * 0.6 +
-        Math.sin(f * Math.PI * 9.4 - legIndex * 0.9 + i * 0.4) * 0.3 +
-        Math.cos(f * Math.PI * 17.3 + legIndex * 2.1) * 0.1);
-    points.push([px + perpX * wiggle, py, pz + perpZ * wiggle]);
-  }
+  // Legs are exact slices of the one global polyline: shared corridors keep
+  // byte-identical vertices no matter which drive is being played.
+  const boundary = (k: number) => Math.round((k / 4) * (n - 1));
+  const iStart = boundary(legIndex);
+  const iEnd = Math.max(iStart + 1, boundary(legIndex + 1));
+  const points = polyline.slice(iStart, iEnd + 1).map((p) => [p[0], p[1], p[2]] as [number, number, number]);
   return { points, startSample, endSample, midSample };
 }
 
@@ -699,22 +770,7 @@ function makeAltLeg(
 ): PanRouteSegmentDef {
   const startSample = sampleFromCity(from);
   const endSample = sampleFromCity(alt);
-  const [sx, sy, sz] = cityWorldPoint(from);
-  const [ex, ey, ez] = cityWorldPoint(alt);
-  const midX = (sx + ex) * 0.5;
-  const midZ = (sz + ez) * 0.5;
-  const dx = ex - sx;
-  const dz = ez - sz;
-  const len = Math.hypot(dx, dz) || 1;
-  const perpX = -dz / len;
-  const perpZ = dx / len;
-  const wiggle = 90 + 220 * alt.curvature_factor;
-  const points: [number, number, number][] = [
-    [sx, sy, sz],
-    [lerp(sx, ex, 0.32) + perpX * wiggle, lerp(sy, ey, 0.32) + 2, lerp(sz, ez, 0.32) + perpZ * wiggle],
-    [lerp(sx, ex, 0.68) - perpX * wiggle * 0.7, lerp(sy, ey, 0.68), lerp(sz, ez, 0.68) - perpZ * wiggle * 0.7],
-    [ex, ey, ez],
-  ];
+  const points: [number, number, number][] = panEdgeWorldPoints(from.id, alt.id);
   const realKm = haversineKm(from.lat, from.lon, alt.lat, alt.lon) * 1.08;
   const w = alt.biome_weights;
   return {
@@ -885,21 +941,19 @@ export function computePanRouteSummary(
  * Travel distance uses the routing provider's metric distance. */
 export function applyGeographicRoute(plan: CustomPanRoutePlan, route: GeographicRoute): CustomPanRoutePlan {
   if (route.source !== 'osrm' || route.points.length < 5 || !route.points.every(isGeoPoint) || !Number.isFinite(route.distanceM) || route.distanceM <= 0) return plan;
-  const origin = route.points[0];
-  const [ox, oy, oz] = worldPointFromSample(sampleFromCity(plan.start));
-  const scale = GEOGRAPHIC_WORLD_SCALE;
-  const pace = route.distanceM * scale / (Math.max(1, plan.targetMinutes) * 60 * 75 * 0.48);
-  const lonMeters = 111320 * Math.cos(origin.lat * Math.PI / 180);
+  // Fixed map anchor: every OSRM drive is fitted into the SAME world frame
+  // (anchored on Delhi) instead of being re-centred on whichever city the
+  // player departed from. A corridor therefore lives at one place on the map.
+  const pace = route.distanceM * GEOGRAPHIC_WORLD_SCALE / (Math.max(1, plan.targetMinutes) * 60 * 75 * 0.48);
   const segments = plan.segments.slice(0, 4).map((seg, k) => {
     const start = Math.round(k * (route.points.length - 1) / 4);
     const end = Math.round((k + 1) * (route.points.length - 1) / 4);
     const pts = route.points.slice(start, end + 1);
     const height = (i: number) => pts[i].elevationM ?? lerp(plan.start.elevation_m, plan.end.elevation_m, (start + i) / (route.points.length - 1));
-    const points: [number, number, number][] = pts.map((p, i) => [
-      ox + (p.lon - origin.lon) * lonMeters * scale,
-      oy + (height(i) - (route.points[0].elevationM ?? plan.start.elevation_m)) * 0.14,
-      oz - (p.lat - origin.lat) * 111320 * scale,
-    ]);
+    // Same projection as the city graph and terrain: one immutable map.
+    const points: [number, number, number][] = pts.map((p, i) =>
+      panGeoToWorld(p.lat, p.lon, height(i))
+    );
     return { ...seg, points, geoPoints: pts, gpsStart: [pts[0].lat, pts[0].lon] as [number, number],
       gpsEnd: [pts[pts.length - 1].lat, pts[pts.length - 1].lon] as [number, number],
       elevStartM: height(0), elevEndM: height(pts.length - 1),
@@ -921,7 +975,10 @@ export function applyGeographicRoute(plan: CustomPanRoutePlan, route: Geographic
  * (north = -Z, east = +X), anchored on Delhi (77.0E, 30.0N).
  */
 export function panWorldToApproxGeo(x: number, z: number): { lat: number; lon: number } {
-  return { lat: 30.0 - z / 800, lon: 77.0 + x / 3000 };
+  return {
+    lat: PAN_WORLD_ANCHOR.lat - z / PAN_WORLD_UNITS_PER_DEG_LAT,
+    lon: PAN_WORLD_ANCHOR.lon + x / PAN_WORLD_UNITS_PER_DEG_LON,
+  };
 }
 
 /**

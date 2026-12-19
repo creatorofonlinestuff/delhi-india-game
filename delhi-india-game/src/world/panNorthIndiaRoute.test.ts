@@ -11,6 +11,9 @@ import {
   getRouteStateAtDistance,
   hermiteStep,
   interpolatePanRouteAtU,
+  panEdgeWorldPoints,
+  panGeoToWorld,
+  panPathWorldPolyline,
   panRegionalElevationM,
   panWorldToApproxGeo,
 } from './panNorthIndiaRoute';
@@ -150,6 +153,48 @@ test('different route selections rebuild distinct spawn coordinates and terrain 
       )
       .toFixed(1)
   );
+});
+
+test('Pan-North map is ONE immutable map: every drive is only a path over shared edges', () => {
+  const edge = panEdgeWorldPoints('delhi', 'karnal');
+  assert.deepEqual(panEdgeWorldPoints('delhi', 'karnal'), edge);
+  assert.deepEqual(panEdgeWorldPoints('karnal', 'delhi'), edge.slice().reverse());
+
+  const containsSeq = (haystack: number[][], needle: number[][]) => {
+    outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
+      for (let j = 0; j < needle.length; j++) {
+        if (haystack[i + j][0] !== needle[j][0] || haystack[i + j][1] !== needle[j][1] || haystack[i + j][2] !== needle[j][2]) continue outer;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  // Gurugram -> Kasauli and Gurugram -> Shimla share the Delhi-Karnal corridor.
+  const corridorA = panPathWorldPolyline(['gurugram', 'delhi', 'karnal', 'chandigarh', 'kasauli']);
+  const corridorB = panPathWorldPolyline(['gurugram', 'delhi', 'karnal', 'chandigarh', 'shimla']);
+  assert.ok(containsSeq(corridorA, edge));
+  assert.ok(containsSeq(corridorB, edge));
+
+  // Legs tile the global path polyline exactly, so no drive invents geometry.
+  const plan = computePanRouteSummary('delhi', 'manali', 7);
+  const stitched: [number, number, number][] = [];
+  for (const seg of plan.segments.slice(0, 4)) {
+    for (const p of seg.points) {
+      const last = stitched[stitched.length - 1];
+      if (last && last[0] === p[0] && last[1] === p[1] && last[2] === p[2]) continue;
+      stitched.push(p);
+    }
+  }
+  const global = panPathWorldPolyline(getPanRouteCityPath('delhi', 'manali').map((c) => c.id));
+  assert.deepEqual(stitched, global);
+
+  // One projection for cities, terrain and GPS: a point always lands in the same place.
+  const shimla = getPanCityById('shimla');
+  const [x, , z] = panGeoToWorld(shimla.lat, shimla.lon, shimla.elevation_m);
+  const back = panWorldToApproxGeo(x, z);
+  assert.ok(Math.abs(back.lat - shimla.lat) < 1e-6);
+  assert.ok(Math.abs(back.lon - shimla.lon) < 1e-6);
 });
 
 test('hermiteStep C1 smooth curve matches boundaries and mid-point', () => {
