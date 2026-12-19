@@ -3945,7 +3945,7 @@ export function buildWorldEnvironment(
               : 8.5 + tRand() * 26);
         const tx = pt.position.x + pt.right.x * side * dist;
         const tz = pt.position.z + pt.right.z * side * dist;
-        if (isNearAnyRoad(tx, tz, isChd ? 2.6 : isHill || isUk ? 3.3 : 6.0)) continue;
+        if (isNearAnyRoad(tx, tz, isChd ? 4.2 : isHill || isUk ? 5.5 : 7.5)) continue;
         const ty =
           isHill || isUk || isCustomPan ? getSculptedHillY(tx, tz) - 1.45 : pt.position.y;
 

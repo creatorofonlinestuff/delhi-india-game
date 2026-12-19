@@ -3,6 +3,8 @@ import * as xb from 'xrblocks';
 import { COCKPIT_VISUAL_CONFIG, HUD_FEATURE_FLAGS, MINIMAP_JUNCTION_CONFIG } from '../config';
 import { SoundEngine, SoundEngineTelemetry } from '../audio/soundEngine';
 import { createRoadsideSession, stepNearMiss, stepPitService } from '../sim/roadsideGameplay';
+import { createDriverScore, evaluateSpeedCameraPass } from '../sim/driverScore';
+import { ResilientStore } from '../lib/resilientStorage';
 import {
   getVehicleCockpitProfile,
   VEHICLE_IDS,
@@ -278,6 +280,8 @@ export class DriveSimulation extends xb.Script {
   private autoCalApplied = false;
   private lastCollisionToastMs = -10000;
   private roadsideSession = createRoadsideSession();
+  private driverScore = createDriverScore();
+  private gameplayStore = new ResilientStore({ namespace: 'ncr_gameplay', schemaVersion: 1 });
   private journeyStorage = createResilientJourneyStorage();
   private lastAnalyticsCollisionMs = -10000;
   private totalCollisionCount = 0;
@@ -439,6 +443,7 @@ export class DriveSimulation extends xb.Script {
     }
 
     this.playerState = createInitialPlayerState(this.network);
+    this.driverScore = this.gameplayStore.get('driver_score', createDriverScore());
 
     const weatherParam = searchParams.get('weather');
     if (
@@ -3611,6 +3616,21 @@ export class DriveSimulation extends xb.Script {
     this.hud.updateNextTurnBanner(turnAlert, speedCamAlert);
 
     if (speedCamAlert) {
+      // Real consequences at the camera: e-challan + streak reset when over the
+      // limit, XP bonus for a clean pass. Each camera counts once per trip.
+      if (speedCamAlert.distanceM <= 70) {
+        const outcome = evaluateSpeedCameraPass(
+          this.driverScore,
+          speedCamAlert.id,
+          this.playerState.speedKmh,
+          speedCamAlert.speedLimitKmh ?? activeSeg.speedLimitKmh
+        );
+        this.driverScore = outcome.state;
+        if (outcome.event !== 'none') {
+          this.gameplayStore.set('driver_score', this.driverScore);
+          if (withAudio) this.hud.showToast(outcome.message);
+        }
+      }
       const overspeedChime = shouldPlaySpeedCameraChime(speedCamAlert);
       const camCueKey = `${speedCamAlert.id}:${speedCamAlert.urgency}:${overspeedChime}`;
       if (camCueKey !== this.lastCamCueKey) {
