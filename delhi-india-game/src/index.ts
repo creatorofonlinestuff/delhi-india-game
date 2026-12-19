@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import * as xb from 'xrblocks';
 import { DRIVE_PACING_CONFIG } from './config';
 import { DriveSimulation } from './game/DriveSimulation';
+import { installGlobalRecovery } from './lib/errorRecovery';
+
+installGlobalRecovery();
 
 // Early global listener for Google Maps Platform auth/quota errors (Case A Demo Key Defense)
 if (typeof window !== 'undefined') {

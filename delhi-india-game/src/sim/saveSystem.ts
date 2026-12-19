@@ -1,9 +1,33 @@
 import type { HillVisibilityMode, WeatherMode } from './vehiclePhysics';
 import type { SelectableDestinationId } from '../world/routeGraph';
 import type { SeasonId } from '../world/weatherState';
+import { ResilientStore, type StorageLike } from '../lib/resilientStorage';
 
 export const WORLD_SAVE_STORAGE_KEY = 'ncr_kasauli_world_save_v1';
 export const CHUNK_SIZE_METERS = 250;
+
+/**
+ * Journey saves run through the self-healing ResilientStore: corrupted JSON,
+ * stale schema versions, private-mode restrictions and quota errors degrade to
+ * "unsaved" instead of crashing the load path. `backend` is normally
+ * window.localStorage; omit it in the browser and pass a fake in tests.
+ */
+export function createResilientJourneyStorage(
+  backend?: StorageLike | null
+): StorageLike {
+  const store = new ResilientStore({
+    namespace: 'ncr_journey',
+    schemaVersion: 1,
+    backend,
+  });
+  return {
+    getItem: (key: string) => store.get<string | null>(key, null),
+    setItem: (key: string, value: string) => {
+      if (!store.set(key, value)) throw new Error('Storage quota exceeded');
+    },
+    removeItem: (key: string) => store.remove(key),
+  };
+}
 
 export interface WorldCoordinateSnapshot {
   lat: number;

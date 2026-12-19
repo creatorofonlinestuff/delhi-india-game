@@ -95,6 +95,7 @@ import {
 } from '../sim/headlightLogic';
 import {
   clearJourneyStorage,
+  createResilientJourneyStorage,
   computeWorldChunk,
   JournalEntry,
   JourneySaveState,
@@ -277,6 +278,7 @@ export class DriveSimulation extends xb.Script {
   private autoCalApplied = false;
   private lastCollisionToastMs = -10000;
   private roadsideSession = createRoadsideSession();
+  private journeyStorage = createResilientJourneyStorage();
   private lastAnalyticsCollisionMs = -10000;
   private totalCollisionCount = 0;
   private drivingClashes: Array<{ kind: string; severity: number }> = [];
@@ -680,7 +682,7 @@ export class DriveSimulation extends xb.Script {
     });
 
     const existingSave =
-      typeof window !== 'undefined' ? loadJourneyFromStorage(window.localStorage) : null;
+      loadJourneyFromStorage(this.journeyStorage);
     if (existingSave) {
       for (const wpId of existingSave.discoveredWaypoints) {
         this.discoveredWaypoints.add(wpId);
@@ -3986,14 +3988,14 @@ export class DriveSimulation extends xb.Script {
   private saveCheckpointNow(): JourneySaveState | null {
     if (typeof window === 'undefined') return null;
     const payload = this.buildSavePayload();
-    writeJourneyToStorage(window.localStorage, payload);
+    writeJourneyToStorage(this.journeyStorage, payload);
     this.lastAutosaveMs = performance.now();
     return payload;
   }
 
   private continueSavedJourney(): boolean {
     if (typeof window === 'undefined') return false;
-    const saved = loadJourneyFromStorage(window.localStorage);
+    const saved = loadJourneyFromStorage(this.journeyStorage);
     if (!saved) return false;
 
     const seg = this.network.segments.get(saved.segmentId);
@@ -4067,7 +4069,7 @@ export class DriveSimulation extends xb.Script {
 
   private clearSavedCheckpoint(): void {
     if (typeof window !== 'undefined') {
-      clearJourneyStorage(window.localStorage);
+      clearJourneyStorage(this.journeyStorage);
     }
     this.savedMarkers = [];
     this.journalEntries = [];
