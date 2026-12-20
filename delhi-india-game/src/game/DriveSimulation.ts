@@ -119,6 +119,35 @@ import {
 } from '../sim/ghostTrial';
 import { ExpeditionDrawer, type ExpeditionSnapshot } from '../ui/expeditionDrawer';
 import {
+  addWalkedDistance,
+  advanceDestinationTime,
+  applyTimePreset,
+  canExitVehicle,
+  checkInToRoom,
+  createFootExplorationState,
+  discoverTrekWaypoint,
+  enterFootMode,
+  orderCafeItem,
+  resolveDestinationLodge,
+  returnToVehicle,
+  stepFootStamina,
+  type CafeItemId,
+  type DestinationLodge,
+  type DestinationTimePreset,
+  type FootExplorationState,
+  type RoomTypeId,
+} from '../sim/destinationLife';
+import {
+  animateFootAvatar,
+  createDestinationHub,
+  createFootAvatar,
+  positionTrekMarkersOnTerrain,
+  updateDestinationHub,
+  type DestinationHubHandle,
+  type FootAvatarHandle,
+} from '../world/destinationLifeWorld';
+import { DestinationDrawer, type DestinationTab } from '../ui/destinationDrawer';
+import {
   clearJourneyStorage,
   createResilientJourneyStorage,
   computeWorldChunk,
@@ -173,7 +202,7 @@ import {
   type AutoCalibrationAccumulator,
   type AutonomyModeLabel,
 } from '../sim/autoCalibrationMode';
-import { sampleBakedTerrain } from '../world/terrainBake';
+import { sampleBakedTerrain, sampleBakedTerrainHeightM } from '../world/terrainBake';
 import {
   loadRouteJsonFromUrl,
   NormalizedRouteData,
@@ -231,6 +260,21 @@ const _lookOffset = new THREE.Vector3();
 const _curLook = new THREE.Vector3();
 const _lookDirVec = new THREE.Vector3();
 const _lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _footDir = new THREE.Vector3();
+const _footRight = new THREE.Vector3();
+const _footTmp = new THREE.Vector3();
+const _footMove = new THREE.Vector3();
+
+/** Vehicle controls are ignored while the traveller walks around the resort. */
+const FOOT_DRIVE_INPUT: DriveControlsInput = {
+  throttle: false,
+  brake: true,
+  steerLeft: false,
+  steerRight: false,
+  handbrake: true,
+  trackpadSteerBias: 0,
+  autopilot: false,
+};
 
 function stepCriticallyDampedScalar(
   current: number,
@@ -425,6 +469,21 @@ export class DriveSimulation extends xb.Script {
   private ghostRecordStartOdoM = 0;
   private lastGhostRecordMs = 0;
   private lastExpeditionUiMs = 0;
+
+  // Hill-station life: on-foot exploration, resort check-in and trek discovery
+  private footState: FootExplorationState = createFootExplorationState();
+  private footLodge: DestinationLodge | null = null;
+  private footHub: DestinationHubHandle | null = null;
+  private footAvatar: FootAvatarHandle | null = null;
+  private destinationDrawer: DestinationDrawer | null = null;
+  private readonly footPos = new THREE.Vector3();
+  private footVelY = 0;
+  private footGrounded = true;
+  private footJumpHeld = false;
+  private footWalkPhase = 0;
+  private footFirstPerson = false;
+  private footElapsedS = 0;
+  private lastFootDrawerUiMs = 0;
 
   constructor(private isSoftwareGl: boolean) {
     super();
@@ -1843,6 +1902,307 @@ export class DriveSimulation extends xb.Script {
     }
   }
 
+  private enterFootMode(): void {
+    if (this.footState.mode === 'on_foot') return;
+    if (!canExitVehicle(this.playerState.speedKmh)) {
+      this.hud.showToast('Slow below 6 km/h to step out of the car');
+      return;
+    }
+    this.playerState.speedKmh = 0;
+    const seg = this.network.getSegment(this.playerState.segmentId);
+    const lodge = resolveDestinationLodge(seg.id);
+    const sample = this.network.sampleAtS(seg.id, this.playerState.s);
+    const sideA = sample.position.clone().addScaledVector(sample.right, 22);
+    const sideB = sample.position.clone().addScaledVector(sample.right, -22);
+    const side =
+      sampleBakedTerrainHeightM(sideA.x, sideA.z) >= sampleBakedTerrainHeightM(sideB.x, sideB.z)
+        ? 1
+        : -1;
+    const origin = sample.position.clone().addScaledVector(sample.right, side * 22);
+    const hub = createDestinationHub(lodge);
+    hub.group.position.set(
+      origin.x,
+      Math.max(sample.position.y, sampleBakedTerrainHeightM(origin.x, origin.z)) + 0.05,
+      origin.z
+    );
+    hub.group.rotation.y = Math.atan2(sample.tangent.x, sample.tangent.z);
+    this.add(hub.group);
+    hub.group.updateMatrixWorld(true);
+    positionTrekMarkersOnTerrain(hub, sampleBakedTerrainHeightM);
+
+    const avatar = createFootAvatar();
+    this.add(avatar.group);
+    const start = hub.group.localToWorld(new THREE.Vector3(9, 0, -3));
+    start.y = sampleBakedTerrainHeightM(start.x, start.z);
+    this.footPos.copy(start);
+    this.footVelY = 0;
+    this.footGrounded = true;
+    this.footJumpHeld = false;
+    this.footWalkPhase = 0;
+    this.footElapsedS = 0;
+    this.footFirstPerson = false;
+    this.footLodge = lodge;
+    this.footHub = hub;
+    this.footAvatar = avatar;
+    this.footState = enterFootMode(this.footState);
+
+    const receptionWorld = hub.reception.getWorldPosition(new THREE.Vector3());
+    const dir = receptionWorld.sub(start);
+    this.cameraLookYaw = Math.atan2(-dir.x, -dir.z);
+    this.cameraLookPitch = 0;
+
+    this.destinationDrawer = new DestinationDrawer({
+      host: document.body,
+      lodge,
+      state: this.footState,
+      callbacks: {
+        onCheckIn: (roomId: RoomTypeId) => {
+          if (!this.footLodge) return;
+          const res = checkInToRoom(this.footState, this.footLodge, roomId);
+          this.footState = res.state;
+          this.hud.showToast(res.message);
+          this.destinationDrawer?.update(this.footState);
+        },
+        onOrderCafe: (itemId: CafeItemId) => {
+          if (!this.footLodge) return;
+          const res = orderCafeItem(this.footState, this.footLodge, itemId);
+          this.footState = res.state;
+          this.hud.showToast(res.message);
+          this.destinationDrawer?.update(this.footState);
+        },
+        onSetTimePreset: (preset: DestinationTimePreset) => {
+          this.footState = applyTimePreset(this.footState, preset);
+          this.setExpeditionTimeHours(advanceDestinationTime(preset));
+          this.destinationDrawer?.update(this.footState);
+        },
+      },
+    });
+    this.cameraInitialized = false;
+    this.hud.showToast(
+      `${lodge.destinationLabel} · walk to reception (E) · WASD move · F back to car`
+    );
+  }
+
+  private exitFootMode(): void {
+    this.footState = returnToVehicle(this.footState);
+    this.destinationDrawer?.close();
+    this.destinationDrawer?.el.remove();
+    this.destinationDrawer = null;
+    if (this.footHub) {
+      this.remove(this.footHub.group);
+      this.footHub = null;
+    }
+    if (this.footAvatar) {
+      this.remove(this.footAvatar.group);
+      this.footAvatar = null;
+    }
+    this.footLodge = null;
+    this.footVelY = 0;
+    this.footGrounded = true;
+    this.cameraInitialized = false;
+    this.hud.showToast('Back in the driver seat · F to step out at the next stop');
+  }
+
+  private footSpots(): Array<{
+    obj: THREE.Object3D;
+    tab: DestinationTab;
+    label: string;
+    radius: number;
+  }> {
+    if (!this.footHub) return [];
+    return [
+      { obj: this.footHub.reception, tab: 'stay', label: 'Check in at reception', radius: 10 },
+      { obj: this.footHub.cafe, tab: 'cafe', label: 'Order at the terrace cafe', radius: 10 },
+      { obj: this.footHub.trailhead, tab: 'trek', label: 'Read the trek trailhead', radius: 11 },
+      { obj: this.footHub.bonfire, tab: 'promenade', label: 'Warm up at the bonfire', radius: 9 },
+      { obj: this.footHub.balcony, tab: 'stay', label: 'Admire the balcony view', radius: 8 },
+    ];
+  }
+
+  private updateFootPrompt(): void {
+    if (!this.destinationDrawer) return;
+    if (this.destinationDrawer.isOpen) {
+      this.destinationDrawer.setPrompt(null);
+      return;
+    }
+    let best: { label: string; d2: number } | null = null;
+    for (const spot of this.footSpots()) {
+      spot.obj.getWorldPosition(_footTmp);
+      const dx = _footTmp.x - this.footPos.x;
+      const dz = _footTmp.z - this.footPos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= spot.radius * spot.radius && (!best || d2 < best.d2)) {
+        best = { label: spot.label, d2 };
+      }
+    }
+    this.destinationDrawer.setPrompt(best ? best.label : null);
+  }
+
+  private interactFootMode(): void {
+    let best: { tab: DestinationTab; d2: number } | null = null;
+    for (const spot of this.footSpots()) {
+      spot.obj.getWorldPosition(_footTmp);
+      const dx = _footTmp.x - this.footPos.x;
+      const dz = _footTmp.z - this.footPos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= spot.radius * spot.radius && (!best || d2 < best.d2)) {
+        best = { tab: spot.tab, d2 };
+      }
+    }
+    if (!best) {
+      this.hud.showToast('Walk closer to reception, the cafe, the bonfire or the trailhead');
+      return;
+    }
+    this.exitPointerLockIfActive();
+    this.destinationDrawer?.openDialog(best.tab);
+  }
+
+  private stepFootMode(dt: number, nowMs: number): void {
+    if (
+      this.footState.mode !== 'on_foot' ||
+      !this.footHub ||
+      !this.footAvatar ||
+      !this.footLodge
+    ) {
+      return;
+    }
+    this.footElapsedS += dt;
+    const k = this.keysHeld;
+    const forwardAxis =
+      (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) -
+      (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    const strafeAxis =
+      (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) -
+      (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const sprintKey = k.has('ShiftLeft') || k.has('ShiftRight');
+    const yaw = this.cameraLookYaw;
+    _footDir.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    _footRight.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    _footMove
+      .copy(_footDir)
+      .multiplyScalar(forwardAxis)
+      .addScaledVector(_footRight, strafeAxis);
+    const moving = _footMove.lengthSq() > 1e-6;
+    if (moving) _footMove.normalize();
+
+    this.footState = stepFootStamina(this.footState, {
+      sprinting: sprintKey,
+      moving,
+      dtS: dt,
+      grounded: this.footGrounded,
+    });
+    const speed = this.footState.sprinting ? 8.1 : 4.3;
+    if (moving) {
+      this.footPos.addScaledVector(_footMove, speed * dt);
+      this.footState = addWalkedDistance(this.footState, speed * dt);
+    }
+
+    const groundY = sampleBakedTerrainHeightM(this.footPos.x, this.footPos.z);
+    const jumpKey = k.has('Space');
+    if (jumpKey && !this.footJumpHeld && this.footGrounded) {
+      this.footVelY = 5.2;
+      this.footGrounded = false;
+      this.footState = { ...this.footState, jumpCount: this.footState.jumpCount + 1 };
+    }
+    this.footJumpHeld = jumpKey;
+    if (!this.footGrounded) {
+      this.footVelY -= 9.81 * dt;
+      this.footPos.y += this.footVelY * dt;
+      if (this.footPos.y <= groundY) {
+        this.footPos.y = groundY;
+        this.footVelY = 0;
+        this.footGrounded = true;
+      }
+    } else {
+      this.footPos.y = groundY;
+    }
+
+    this.footWalkPhase += dt * (moving ? (this.footState.sprinting ? 11.5 : 7.2) : 1.6);
+    animateFootAvatar(
+      this.footAvatar,
+      this.footWalkPhase,
+      moving ? (this.footState.sprinting ? 1 : 0.6) : 0
+    );
+    this.footAvatar.group.position.copy(this.footPos);
+    this.footAvatar.group.rotation.y = yaw;
+    this.footAvatar.group.visible = !this.footFirstPerson;
+
+    for (const marker of this.footHub.waypointMarkers) {
+      if (this.footState.discoveredWaypointIds.includes(marker.id)) continue;
+      _footTmp
+        .set(marker.localX, 0, marker.localZ)
+        .applyMatrix4(this.footHub.group.matrixWorld);
+      const dx = _footTmp.x - this.footPos.x;
+      const dz = _footTmp.z - this.footPos.z;
+      if (dx * dx + dz * dz > 81) continue;
+      const res = discoverTrekWaypoint(this.footState, this.footLodge, marker.id);
+      this.footState = res.state;
+      if (res.discovered && res.waypoint) {
+        this.hud.showToast(
+          `Trek: ${res.waypoint.label} · ${Math.round(res.progress01 * 100)}%`
+        );
+        this.destinationDrawer?.update(this.footState);
+      }
+      if (res.summitReached) {
+        this.sound.playArrivalFanfare();
+        this.hud.showToast(`Summit postcard unlocked · ${this.footLodge.trail.name}`);
+      }
+    }
+
+    const condition = evaluateHimalayanConditions({
+      hours: this.playerState.timeOfDayHours,
+      rainIntensity: this.currentMicroClimate?.rainIntensity ?? 0,
+      mistBandStrength: this.currentMicroClimate?.mistBandStrength ?? 0.12,
+      speedKmh: 0,
+    });
+    updateDestinationHub(
+      this.footHub,
+      dt,
+      condition.nightGlow.dhabaStringLights,
+      this.footElapsedS
+    );
+    this.updateFootPrompt();
+    if (this.destinationDrawer?.isOpen && nowMs - this.lastFootDrawerUiMs > 500) {
+      this.lastFootDrawerUiMs = nowMs;
+      this.destinationDrawer.update(this.footState);
+    }
+  }
+
+  private updateFootCamera(_dt: number): void {
+    const cam = xb.core.camera;
+    const yaw = this.cameraLookYaw;
+    const pitch = THREE.MathUtils.clamp(this.cameraLookPitch, -0.85, 0.85);
+    _footDir.set(
+      -Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch)
+    );
+    if (this.footFirstPerson) {
+      cam.position.set(this.footPos.x, this.footPos.y + 1.66, this.footPos.z);
+      cam.lookAt(
+        this.footPos.x + _footDir.x * 12,
+        this.footPos.y + 1.66 + _footDir.y * 12,
+        this.footPos.z + _footDir.z * 12
+      );
+    } else {
+      _footTmp.copy(this.footPos).addScaledVector(_footDir, -5.4);
+      _footTmp.y = Math.max(
+        this.footPos.y + 1.5,
+        sampleBakedTerrainHeightM(_footTmp.x, _footTmp.z) + 1.3
+      );
+      cam.position.lerp(_footTmp, 0.4);
+      cam.lookAt(
+        this.footPos.x + _footDir.x * 4,
+        this.footPos.y + 1.35,
+        this.footPos.z + _footDir.z * 4
+      );
+    }
+    if (Math.abs(cam.fov - 62) > 0.2) {
+      cam.fov = 62;
+      cam.updateProjectionMatrix();
+    }
+  }
+
   private renderImmediateFrame(): void {
     const anchorPos =
       (this.routeDebugCameraOverride || this.trafficCamActive) && xb.core?.camera
@@ -2453,6 +2813,27 @@ export class DriveSimulation extends xb.Script {
 
     if (this.phase !== 'playing') return;
 
+    if (this.footState.mode === 'on_foot') {
+      if (code === 'KeyF') {
+        e.preventDefault();
+        this.exitFootMode();
+        return;
+      }
+      if (code === 'KeyE') {
+        e.preventDefault();
+        this.interactFootMode();
+        return;
+      }
+      if (code === 'KeyV') {
+        e.preventDefault();
+        this.footFirstPerson = !this.footFirstPerson;
+        this.hud.showToast(
+          this.footFirstPerson ? 'On foot · first person' : 'On foot · third person'
+        );
+        return;
+      }
+    }
+
     if (code === 'Slash' || e.key === '/') {
       e.preventDefault();
       this.hud.openCommandConsole('/');
@@ -2498,8 +2879,12 @@ export class DriveSimulation extends xb.Script {
         muted
       );
     } else if (code === 'KeyF') {
-      this.sound.unlock();
-      this.sound.playHorn();
+      if (canExitVehicle(this.playerState.speedKmh)) {
+        this.enterFootMode();
+      } else {
+        this.sound.unlock();
+        this.sound.playHorn();
+      }
     } else if (code === 'KeyL' && !e.shiftKey) {
       e.preventDefault();
       this.exitPointerLockIfActive();
@@ -3397,7 +3782,11 @@ export class DriveSimulation extends xb.Script {
       return;
     }
 
-    const input = this.applyCameraGovernor(this.readControls());
+    const onFoot = this.footState.mode === 'on_foot';
+    const input = onFoot
+      ? FOOT_DRIVE_INPUT
+      : this.applyCameraGovernor(this.readControls());
+    if (onFoot) this.stepFootMode(rawDt, nowMs);
     const stepRes = stepPlayerVehicle(
       this.network,
       this.playerState,
@@ -4056,6 +4445,10 @@ export class DriveSimulation extends xb.Script {
   }
 
   private updateFollowCamera(dt: number): void {
+    if (this.footState.mode === 'on_foot') {
+      this.updateFootCamera(dt);
+      return;
+    }
     if (
       this.routeDebugCameraOverride ||
       this.trafficCamActive ||
