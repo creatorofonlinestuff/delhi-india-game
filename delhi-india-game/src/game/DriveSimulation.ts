@@ -148,6 +148,31 @@ import {
 } from '../world/destinationLifeWorld';
 import { DestinationDrawer, type DestinationTab } from '../ui/destinationDrawer';
 import {
+  createDefaultHomeBaseState,
+  deserializeHomeBaseState,
+  formatHomeAddress,
+  homeDistanceKm,
+  serializeHomeBaseState,
+  type HomeBaseState,
+} from '../sim/homeBase';
+import {
+  buildTripPostcard,
+  createTripWindowState,
+  estimateReturnEtaMinutes,
+  formatClock,
+  rebaseTripClock,
+  resolveTripContext,
+  startTripClock,
+  stepTripClock,
+  stepTripWindow,
+  type TripClockState,
+  type TripContext,
+  type TripWindowState,
+} from '../sim/tripClock';
+import { HomeBaseModal } from '../ui/homeBaseModal';
+import { TripWindowHud } from '../ui/tripWindowHud';
+import { UnifiedAtlas, type AtlasSnapshot } from '../ui/unifiedAtlas';
+import {
   clearJourneyStorage,
   createResilientJourneyStorage,
   computeWorldChunk,
@@ -264,6 +289,24 @@ const _footDir = new THREE.Vector3();
 const _footRight = new THREE.Vector3();
 const _footTmp = new THREE.Vector3();
 const _footMove = new THREE.Vector3();
+
+const HOME_BASE_STORAGE_KEY = 'indian-road-trip:home-base:v1';
+
+function readHomeBaseStorage(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(HOME_BASE_STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function persistHomeBaseStorage(state: HomeBaseState): void {
+  try {
+    globalThis.localStorage?.setItem(HOME_BASE_STORAGE_KEY, serializeHomeBaseState(state));
+  } catch {
+    // Storage can be blocked in private/embedded contexts; the session keeps the in-memory home.
+  }
+}
 
 /** Vehicle controls are ignored while the traveller walks around the resort. */
 const FOOT_DRIVE_INPUT: DriveControlsInput = {
@@ -484,6 +527,28 @@ export class DriveSimulation extends xb.Script {
   private footFirstPerson = false;
   private footElapsedS = 0;
   private lastFootDrawerUiMs = 0;
+
+  // Home base, compressed trip clock and the 12-hour return rule
+  private homeState: HomeBaseState = createDefaultHomeBaseState();
+  private tripClock: TripClockState = {
+    active: false,
+    startWorldHours: DEFAULT_START_TIME_HOURS,
+    elapsedGameHours: 0,
+    context: 'stopped',
+  };
+  private tripWindow: TripWindowState = createTripWindowState();
+  private homeBaseModal: HomeBaseModal | null = null;
+  private unifiedAtlas: UnifiedAtlas | null = null;
+  private tripWindowHud: TripWindowHud | null = null;
+  private lastTripHudMs = 0;
+  private postcardShown = false;
+  private tripStats = {
+    startKm: 0,
+    dhabaStops: 0,
+    lastDhaba: '',
+    peaks: new Set<string>(),
+    destinations: new Set<string>(),
+  };
 
   constructor(private isSoftwareGl: boolean) {
     super();
@@ -1293,6 +1358,8 @@ export class DriveSimulation extends xb.Script {
     }
 
     this.initExpeditionSystems();
+    this.initTripLifeSystems();
+    if (searchParams.get('tripDebug') === '1') this.installTripDebugHooks();
     this.lastClockMs = performance.now();
     void this.fetchLiveEnvironmentTelemetry();
   }
@@ -1780,6 +1847,7 @@ export class DriveSimulation extends xb.Script {
   private setExpeditionTimeHours(hours: number): void {
     const clamped = ((hours % 24) + 24) % 24;
     this.playerState.timeOfDayHours = clamped;
+    this.rebaseTripClockTo(clamped);
     this.config.timeOfDay = timeHoursToPresetMode(clamped);
     this.syncWeatherEnvironment(true);
     this.renderImmediateFrame();
@@ -1899,6 +1967,205 @@ export class DriveSimulation extends xb.Script {
     if (nowMs - this.lastExpeditionUiMs >= 250) {
       this.lastExpeditionUiMs = nowMs;
       this.expeditionDrawer.update(this.buildExpeditionSnapshot(), nowMs);
+    }
+  }
+
+  private initTripLifeSystems(): void {
+    this.homeState = deserializeHomeBaseState(readHomeBaseStorage());
+    this.homeBaseModal = new HomeBaseModal({
+      host: document.body,
+      state: this.homeState,
+      onSave: (state: HomeBaseState) => {
+        this.homeState = state;
+        persistHomeBaseStorage(state);
+        this.homeBaseModal?.update(state);
+        this.hud.showToast(`Home base saved · ${formatHomeAddress(state.config)}`);
+      },
+      onDepart: (state: HomeBaseState, departureHour: number) => {
+        this.homeState = state;
+        persistHomeBaseStorage(state);
+        this.setExpeditionTimeHours(departureHour);
+        this.homeBaseModal?.close();
+        if (this.phase === 'title') this.startDrive();
+      },
+    });
+    this.unifiedAtlas = new UnifiedAtlas({
+      host: document.body,
+      snapshot: this.buildAtlasSnapshot(),
+      onOpenRoutePlanner: () => {
+        this.unifiedAtlas?.close();
+        this.exitPointerLockIfActive();
+        this.hud.openGarage('route');
+      },
+      onEditHome: () => {
+        this.unifiedAtlas?.close();
+        this.homeBaseModal?.openModal();
+      },
+    });
+    this.tripWindowHud = new TripWindowHud({
+      host: document.body,
+      onOpenAtlas: () => this.unifiedAtlas?.openAtlas(),
+      onStartReturn: () => {
+        this.hud.showToast(`Return waypoint locked · ${formatHomeAddress(this.homeState.config)}`);
+        this.unifiedAtlas?.openAtlas();
+      },
+      onNewTrip: () => {
+        this.restartDrive();
+        this.beginTripClock();
+      },
+    });
+  }
+
+  /** Query-gated demo hooks (?tripDebug=1) used by the visual audit only. */
+  private installTripDebugHooks(): void {
+    (
+      globalThis as unknown as { __tripDebug?: Record<string, () => void> }
+    ).__tripDebug = {
+      forceCurfew: () => {
+        this.tripClock = { ...this.tripClock, elapsedGameHours: 12.05 };
+      },
+      completePostcard: () => {
+        this.tripWindow = { ...this.tripWindow, returnLegStarted: true };
+        this.tripClock = { ...this.tripClock, elapsedGameHours: 12.05 };
+        this.playerState.segmentId = this.homeState.config.segmentId;
+        this.playerState.s = this.homeState.config.drivewayS;
+        this.playerState.speedKmh = 0;
+      },
+    };
+  }
+
+  private currentRouteKm(): number {
+    const seg = this.network.getSegment(this.playerState.segmentId);
+    const t = Math.max(0, Math.min(1, this.playerState.s / Math.max(1, seg.worldLength)));
+    return computeRouteCumulativeKm(seg.id, t);
+  }
+
+  private homeRouteKm(): number {
+    return computeRouteCumulativeKm(this.homeState.config.segmentId, 0);
+  }
+
+  private buildAtlasSnapshot(): AtlasSnapshot {
+    const currentKm = this.currentRouteKm();
+    const distanceHomeKm = homeDistanceKm(this.homeRouteKm(), currentKm);
+    return {
+      homeLabel: formatHomeAddress(this.homeState.config),
+      homeCityId:
+        this.homeState.config.cityId === 'custom'
+          ? 'gurugram'
+          : this.homeState.config.cityId,
+      currentKm,
+      destinationLabel: 'Rampur Bushahr',
+      destinationKm: 465,
+      weatherZone: this.currentMicroClimate?.conditionLabel ?? 'Shivalik micro-climate',
+      worldClock: formatClock(this.playerState.timeOfDayHours),
+      returnEtaMinutes: estimateReturnEtaMinutes(distanceHomeKm),
+      returnDistanceKm: distanceHomeKm,
+      curfewActive: this.tripWindow.curfewActive,
+    };
+  }
+
+  private beginTripClock(): void {
+    this.tripClock = startTripClock(this.playerState.timeOfDayHours);
+    this.tripWindow = createTripWindowState();
+    this.postcardShown = false;
+    this.tripStats = {
+      startKm: this.currentRouteKm(),
+      dhabaStops: 0,
+      lastDhaba: '',
+      peaks: new Set<string>(),
+      destinations: new Set<string>(),
+    };
+    this.tripWindowHud?.beginTrip(formatHomeAddress(this.homeState.config));
+  }
+
+  private rebaseTripClockTo(hours: number): void {
+    this.tripClock = rebaseTripClock(this.tripClock, hours);
+  }
+
+  private stepTripLife(rawDt: number, nowMs: number): void {
+    if (!this.tripClock.active || this.phase !== 'playing') return;
+    const seg = this.network.getSegment(this.playerState.segmentId);
+    const speed = Math.abs(this.playerState.speedKmh);
+    const atStop = seg.features.some(
+      (f) =>
+        (f.kind === 'dhaba' || f.kind === 'rest_stop') &&
+        Math.abs(f.t * seg.worldLength - this.playerState.s) < 18
+    );
+    const context: TripContext = resolveTripContext({
+      speedKmh: speed,
+      onFoot: this.footState.mode === 'on_foot',
+      dialogOpen: Boolean(
+        this.destinationDrawer?.isOpen ||
+          this.homeBaseModal?.isOpen ||
+          this.unifiedAtlas?.isOpen
+      ),
+      roadClass: seg.roadClass,
+      atDhaba: atStop && speed < 5,
+      atResort: this.footState.mode === 'on_foot' && Boolean(this.footHub),
+      atTrek: this.footState.mode === 'on_foot' && Boolean(this.footHub?.trailhead),
+    });
+    const stepped = stepTripClock(this.tripClock, rawDt, context);
+    this.tripClock = stepped.state;
+    this.playerState.timeOfDayHours = stepped.worldHours;
+
+    const currentKm = this.currentRouteKm();
+    const distanceHomeKm = homeDistanceKm(this.homeRouteKm(), currentKm);
+    const atHome = distanceHomeKm < 0.8 && speed < 8;
+    const windowStep = stepTripWindow(
+      this.tripWindow,
+      this.tripClock.elapsedGameHours,
+      distanceHomeKm,
+      { driving: speed > 2 || this.footState.mode === 'on_foot', atHome }
+    );
+    this.tripWindow = windowStep.state;
+    const status = windowStep.status;
+
+    if (atStop && speed < 5) {
+      const stop = seg.features.find(
+        (f) =>
+          (f.kind === 'dhaba' || f.kind === 'rest_stop') &&
+          Math.abs(f.t * seg.worldLength - this.playerState.s) < 18
+      );
+      if (stop && stop.name !== this.tripStats.lastDhaba) {
+        this.tripStats.dhabaStops += 1;
+        this.tripStats.lastDhaba = stop.name;
+      }
+    } else {
+      this.tripStats.lastDhaba = '';
+    }
+    if (this.playerState.gps.elevationM > 2000) {
+      this.tripStats.peaks.add(
+        `${Math.round(this.playerState.gps.elevationM / 100) * 100} m`
+      );
+    }
+    if (seg.roadClass.startsWith('hill') && speed > 5) {
+      this.tripStats.destinations.add(seg.name);
+    }
+
+    if (nowMs - this.lastTripHudMs >= 250) {
+      this.lastTripHudMs = nowMs;
+      this.tripWindowHud?.update({
+        status,
+        worldClock: formatClock(stepped.worldHours),
+        context,
+        homeLabel: formatHomeAddress(this.homeState.config),
+      });
+      this.unifiedAtlas?.update(this.buildAtlasSnapshot());
+    }
+
+    if (status.postcardUnlocked && !this.postcardShown) {
+      this.postcardShown = true;
+      this.tripWindowHud?.showPostcard(
+        buildTripPostcard({
+          homeLabel: formatHomeAddress(this.homeState.config),
+          elapsedGameHours: this.tripClock.elapsedGameHours,
+          distanceKm: Math.abs(currentKm - this.tripStats.startKm),
+          dhabaStops: this.tripStats.dhabaStops,
+          treksWalkedM: this.footState.distanceWalkedM,
+          peaksVisited: this.tripStats.peaks.size,
+          destinations: [...this.tripStats.destinations],
+        })
+      );
     }
   }
 
@@ -2248,7 +2515,20 @@ export class DriveSimulation extends xb.Script {
     this.hud.showToast(`Weather: ${labels[weather]}`);
   }
 
+  private outwardTripsLocked(): boolean {
+    return this.tripWindow.curfewActive && !this.tripWindow.homeArrived;
+  }
+
+  private blockOutwardTrip(): boolean {
+    if (!this.outwardTripsLocked()) return false;
+    this.hud.showToast(
+      'All Good Things End · drive home before starting a new trip'
+    );
+    return true;
+  }
+
   private setDestinationId(destId: SelectableDestinationId): void {
+    if (this.blockOutwardTrip()) return;
     const def = SELECTABLE_DESTINATIONS.find((d) => d.id === destId);
     if (!def) return;
     this.config.destinationId = destId;
@@ -2269,6 +2549,7 @@ export class DriveSimulation extends xb.Script {
   }
 
   private selectAndJumpDestination(destId: SelectableDestinationId): void {
+    if (this.blockOutwardTrip()) return;
     const def = SELECTABLE_DESTINATIONS.find((d) => d.id === destId);
     if (!def) return;
     this.config.destinationId = destId;
@@ -2335,6 +2616,7 @@ export class DriveSimulation extends xb.Script {
   private setTimeHours(hours: number): void {
     const clamped = ((hours % 24) + 24) % 24;
     this.playerState.timeOfDayHours = clamped;
+    this.rebaseTripClockTo(clamped);
     this.config.timeOfDay = timeHoursToPresetMode(clamped);
     this.syncWeatherEnvironment(true);
     this.hud.syncControls(
@@ -2357,6 +2639,7 @@ export class DriveSimulation extends xb.Script {
   private setTimeOfDayMode(timeOfDay: TimeOfDayMode): void {
     this.config.timeOfDay = timeOfDay;
     this.playerState.timeOfDayHours = presetModeToTimeHours(timeOfDay);
+    this.rebaseTripClockTo(this.playerState.timeOfDayHours);
     this.syncWeatherEnvironment(true);
     this.hud.syncControls(
       this.trafficStates.length,
@@ -2811,6 +3094,12 @@ export class DriveSimulation extends xb.Script {
       }
     }
 
+    if (code === 'KeyH' && e.shiftKey) {
+      e.preventDefault();
+      this.homeBaseModal?.toggle();
+      return;
+    }
+
     if (this.phase !== 'playing') return;
 
     if (this.footState.mode === 'on_foot') {
@@ -2860,7 +3149,11 @@ export class DriveSimulation extends xb.Script {
       this.hud.openGarage('garage');
     } else if (code === 'KeyG') {
       this.hud.toggleAiDrawer();
-    } else if ((code === 'KeyM' && !e.shiftKey) || code === 'Tab') {
+    } else if (code === 'KeyM' && !e.shiftKey) {
+      e.preventDefault();
+      this.exitPointerLockIfActive();
+      this.unifiedAtlas?.toggle();
+    } else if (code === 'Tab') {
       e.preventDefault();
       const next: HudViewMode =
         this.hudViewMode === 'planning' ? 'driving' : 'planning';
@@ -3079,6 +3372,7 @@ export class DriveSimulation extends xb.Script {
     this.handleClearInputs();
     this.resetAutoCalibration();
     this.phase = 'playing';
+    this.beginTripClock();
     this.cameraInitialized = false;
     if (this.trafficStates.length === 0) {
       this.seedAmbientTraffic();
@@ -3157,6 +3451,8 @@ export class DriveSimulation extends xb.Script {
     this.exitPointerLockIfActive();
     this.handleClearInputs();
     this.phase = 'title';
+    this.tripClock = { ...this.tripClock, active: false };
+    this.tripWindowHud?.reset();
     setTurnSignalMode(this.turnSignalState, 'off', performance.now(), this.playerState.segmentId);
     this.stepTurnSignalEffects(performance.now());
     this.sound.updateEngine(0, false, false);
@@ -3430,6 +3726,11 @@ export class DriveSimulation extends xb.Script {
     km?: number;
     elevationM?: number;
   } {
+    if (this.outwardTripsLocked()) {
+      const message = 'All Good Things End · drive home before starting a new trip';
+      this.hud.showToast(message);
+      return { ok: false, message };
+    }
     const trimmed = rawQuery.trim();
     if (!trimmed) {
       return {
@@ -3587,6 +3888,7 @@ export class DriveSimulation extends xb.Script {
           };
         }
         this.playerState.timeOfDayHours = hours;
+        this.rebaseTripClockTo(hours);
         const mode = timeHoursToPresetMode(hours);
         this.config.timeOfDay = mode;
         this.syncWeatherEnvironment(true);
@@ -3909,6 +4211,7 @@ export class DriveSimulation extends xb.Script {
         : THREE.MathUtils.clamp(34 - Math.max(0, this.playerState.gps.elevationM - 216) * 0.0065, 8, 36);
     const brakeActive = input.brake || input.handbrake;
     this.stepExpeditionSystems(rawDt, nowMs, brakeActive);
+    this.stepTripLife(rawDt, nowMs);
     this.brakeTempC = this.playerState.brakeTempC;
     this.syncMathAndWorldEvents(rawDt, nowMs);
     this.cabinClimate = stepCabinClimateState(
