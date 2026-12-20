@@ -56,6 +56,30 @@ export function buildSparklineSvg(
   `;
 }
 
+export function buildFrictionCircleSvg(lateralG: number, longitudinalG: number, mu: number): string {
+  const size = 132;
+  const c = size / 2;
+  const maxR = c - 10;
+  const scale = maxR / Math.max(0.8, mu);
+  const rMu = Math.max(6, Math.min(maxR, mu * scale));
+  const px = c + Math.max(-maxR, Math.min(maxR, lateralG * scale));
+  const py = c - Math.max(-maxR, Math.min(maxR, longitudinalG * scale));
+  const util = Math.min(1.6, Math.hypot(lateralG, longitudinalG) / Math.max(0.05, mu));
+  const stroke = util > 1 ? '#ef4444' : util > 0.75 ? '#f59e0b' : '#4ade80';
+  return `
+    <svg class="math-friction-svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="G-force friction circle">
+      <circle cx="${c}" cy="${c}" r="${maxR}" fill="rgba(15,23,42,0.55)" stroke="rgba(148,163,184,0.25)" stroke-width="1" />
+      <circle cx="${c}" cy="${c}" r="${maxR * 0.5}" fill="none" stroke="rgba(148,163,184,0.18)" stroke-dasharray="3 4" />
+      <line x1="${c - maxR}" y1="${c}" x2="${c + maxR}" y2="${c}" stroke="rgba(148,163,184,0.22)" />
+      <line x1="${c}" y1="${c - maxR}" x2="${c}" y2="${c + maxR}" stroke="rgba(148,163,184,0.22)" />
+      <circle cx="${c}" cy="${c}" r="${rMu}" fill="none" stroke="rgba(56,189,248,0.55)" stroke-width="1.5" stroke-dasharray="5 3" />
+      <line x1="${c}" y1="${c}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round" />
+      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5" fill="${stroke}" />
+      <text x="${c}" y="${size - 3}" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-weight="700">μ ${mu.toFixed(2)} · ${(util * 100).toFixed(0)}% USED</text>
+    </svg>
+  `;
+}
+
 export function renderMathTelemetrySection(
   mathState: RouteMathInspectorState,
   climate: CabinClimateState,
@@ -122,6 +146,44 @@ export function renderMathTelemetrySection(
             ${latest ? latest.brakeThermalC : 45}°C / ${mathState.thermalEquilibriumCeilingC}°C · AC ${climate.acEnabled ? `${climate.targetTempC}°C` : 'OFF'}
           </div>
           ${buildSparklineSvg(thermalSeries.length ? thermalSeries : [45, 45], '#f97316', '°C', 30, 140)}
+        </div>
+      </div>
+
+      <div class="math-kpi-grid">
+        <div class="math-sparkline-card">
+          <div class="math-card-kicker">G-FORCE FRICTION CIRCLE</div>
+          <div class="math-card-metric">${latest ? `${latest.lateralG?.toFixed(2) ?? '0.00'}g lat · ${latest.longitudinalG?.toFixed(2) ?? '0.00'}g long` : '0.00g · 0.00g'}</div>
+          ${buildFrictionCircleSvg(latest?.lateralG ?? 0, latest?.longitudinalG ?? 0, latest?.surfaceMu ?? 0.85)}
+        </div>
+
+        <div class="math-sparkline-card">
+          <div class="math-card-kicker">TYRE SLIP &amp; SURFACE μ</div>
+          <div class="math-card-metric">Slip ${latest?.tireSlipDeg?.toFixed(1) ?? '0.0'}° · μ ${latest?.surfaceMu?.toFixed(2) ?? '0.85'} · Water ${latest?.waterFilmMm?.toFixed(1) ?? '0.0'} mm</div>
+          <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
+            <span style="font-size:10px; color:#94a3b8;">LATERAL</span>
+            <div style="flex:1; height:6px; border-radius:3px; background:rgba(148,163,184,0.25); overflow:hidden;"><div style="height:100%; border-radius:3px; width:${Math.min(100, ((latest?.frictionCircleUtil ?? 0) / 1.2) * 100).toFixed(1)}%; background:${(latest?.frictionCircleUtil ?? 0) > 1 ? '#ef4444' : '#38bdf8'};"></div></div>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; margin-top:4px;">
+            <span style="font-size:10px; color:#94a3b8;">GRIP μ</span>
+            <div style="flex:1; height:6px; border-radius:3px; background:rgba(148,163,184,0.25); overflow:hidden;"><div style="height:100%; border-radius:3px; width:${Math.min(100, (latest?.surfaceMu ?? 0.85) * 100).toFixed(1)}%; background:#4ade80;"></div></div>
+          </div>
+          <div style="font-size:10px; color:#94a3b8; margin-top:6px;">
+            ρ ${latest?.airDensityKgM3?.toFixed(3) ?? '1.225'} kg/m³ · Hydroplane ≥ ${latest?.hydroplaningKmh ?? 58} km/h
+          </div>
+        </div>
+
+        <div class="math-sparkline-card">
+          <div class="math-card-kicker">STOPPING SIGHT DISTANCE</div>
+          <div class="math-card-metric">
+            ${latest?.ssdM ?? 0} m needed · ${latest?.sightAvailableM ?? 0} m visible
+            <span class="route-stats-act-badge ${latest?.ssdWarning ? 'is-warn' : 'is-completed'}" style="margin-left:6px;">
+              ${latest?.ssdWarning ? '⚠ BLIND BEND' : '✓ CLEAR'}
+            </span>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
+            <span style="font-size:10px; color:#94a3b8;">SSD</span>
+            <div style="flex:1; height:6px; border-radius:3px; background:rgba(148,163,184,0.25); overflow:hidden;"><div style="height:100%; border-radius:3px; width:${Math.min(100, ((latest?.ssdM ?? 0) / Math.max(1, latest?.sightAvailableM ?? 1)) * 100).toFixed(1)}%; background:${latest?.ssdWarning ? '#ef4444' : '#4ade80'};"></div></div>
+          </div>
         </div>
       </div>
 

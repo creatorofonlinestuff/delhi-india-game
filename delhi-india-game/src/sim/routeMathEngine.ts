@@ -1,3 +1,12 @@
+import {
+  airDensityKgM3,
+  hydroplaningSpeedKmh,
+  pacejkaForce,
+  stoppingSightDistanceM,
+  surfaceFrictionCoefficient,
+  type PacejkaCoefficients,
+} from './advancedModels';
+
 export type MathCurveRegime = 'plains' | 'shivalik_ramp' | 'kasauli_ascent';
 
 export interface RouteInterchangeNode {
@@ -24,6 +33,46 @@ export interface MathTelemetrySample {
   brakeThermalC: number; // Thermal saturation curve
   cognitiveAlertnessPct: number; // Fatigue decay + pit-stop recovery plateau
   regime: MathCurveRegime;
+  lateralG?: number; // v^2 kappa / g
+  longitudinalG?: number; // Brake / engine load estimate
+  frictionCircleUtil?: number; // sqrt(lat^2 + long^2) / mu
+  surfaceMu?: number; // Effective tyre-road friction
+  tireSlipDeg?: number; // Pacejka-inverted slip angle
+  ssdM?: number; // Required stopping sight distance
+  sightAvailableM?: number; // Available distance around the bend
+  ssdWarning?: boolean; // SSD exceeds available sight distance
+  airDensityKgM3?: number; // Altitude-corrected density
+  hydroplaningKmh?: number; // Horne threshold at tyre pressure
+  waterFilmMm?: number; // Monsoon water film on the road
+}
+
+/** Normalised Pacejka curve (D = 1) used inverse-solve of the slip angle. */
+export const TELEMETRY_TIRE: PacejkaCoefficients = { B: 10, C: 1.4, D: 1, E: 0.9 };
+
+/** Practical slip-angle envelope (rad) for road tyres; beyond it the tyre is saturated. */
+export const TELEMETRY_MAX_SLIP_RAD = 0.2;
+
+/**
+ * Invert the monotonic low-slip branch of the Pacejka curve for the slip
+ * angle needed to deliver a normalised lateral force demand (a_lat / mu g).
+ * Demands beyond the practical envelope return the envelope (fully saturated).
+ */
+export function solveTireSlipRad(
+  normalizedDemand: number,
+  coeffs: PacejkaCoefficients = TELEMETRY_TIRE,
+  maxSlipRad: number = TELEMETRY_MAX_SLIP_RAD
+): number {
+  const target = Math.max(0, Math.min(0.999, normalizedDemand));
+  if (target <= 0) return 0;
+  if (pacejkaForce(coeffs, maxSlipRad) <= target) return maxSlipRad;
+  let lo = 0;
+  let hi = maxSlipRad;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (pacejkaForce(coeffs, mid) < target) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 }
 
 export interface InterchangeExecutionRecord {
@@ -221,6 +270,8 @@ export function stepRouteMathInspector(
     curvatureAbs: number;
     realElevationM?: number;
     pitStopRecovering?: boolean;
+    waterFilmMm?: number;
+    tirePressureKpa?: number;
   }
 ): RouteMathInspectorState {
   const dt = Math.max(0, Math.min(0.25, params.dt));
@@ -280,6 +331,28 @@ export function stepRouteMathInspector(
     }
   }
 
+  // Engineering telemetry: friction circle, Pacejka slip, monsoon grip,
+  // hydroplaning threshold, altitude density and stopping sight distance.
+  const waterFilmMm = Math.max(0, params.waterFilmMm ?? 0);
+  const surfaceMu = surfaceFrictionCoefficient(0.85, waterFilmMm > 0.5 ? 'wet_asphalt' : 'asphalt', waterFilmMm);
+  const longitudinalG = Math.max(
+    -1.2,
+    Math.min(1.2, -Math.max(0, params.brakeLoad) * 0.55 + Math.max(0, params.engineLoad) * 0.18)
+  );
+  const frictionCircleUtil = Math.min(
+    1.6,
+    Math.hypot(lateralLoad, longitudinalG) / Math.max(0.05, surfaceMu)
+  );
+  const tireSlipDeg = Number(((solveTireSlipRad(lateralLoad / Math.max(0.05, surfaceMu)) * 180) / Math.PI).toFixed(2));
+  const gradePct = piece.slopeMPerKm / 10;
+  const ssdM = stoppingSightDistanceM(absSpeedKmh, 1.2, surfaceMu * 0.72, gradePct);
+  // Available sight distance: half the arc of the bend before the inner cut
+  // slope blocks the line of sight, capped by the open corridor length.
+  const sightAvailableM =
+    params.curvatureAbs > 1e-5 ? Math.min(160, (Math.PI / params.curvatureAbs) * 0.35) : 220;
+  const airDensity = airDensityKgM3(effectiveElevM);
+  const hydroplaningKmh = hydroplaningSpeedKmh(params.tirePressureKpa ?? 220);
+
   const nextSamples = prev.samples;
   const lastSample = nextSamples[nextSamples.length - 1];
   let updatedSamples = nextSamples;
@@ -295,6 +368,17 @@ export function stepRouteMathInspector(
       brakeThermalC: Math.round(params.brakeTempC),
       cognitiveAlertnessPct: Number(cognitiveAlertnessPct.toFixed(1)),
       regime: piece.regime,
+      lateralG: Number(lateralLoad.toFixed(3)),
+      longitudinalG: Number(longitudinalG.toFixed(3)),
+      frictionCircleUtil: Number(frictionCircleUtil.toFixed(3)),
+      surfaceMu: Number(surfaceMu.toFixed(3)),
+      tireSlipDeg,
+      ssdM: Math.round(ssdM),
+      sightAvailableM: Math.round(sightAvailableM),
+      ssdWarning: ssdM > sightAvailableM,
+      airDensityKgM3: Number(airDensity.toFixed(4)),
+      hydroplaningKmh: Math.round(hydroplaningKmh),
+      waterFilmMm: Number(waterFilmMm.toFixed(2)),
     };
     updatedSamples = [...nextSamples.slice(-59), sample];
   }
