@@ -188,16 +188,26 @@ test('Junction selection respects northbound and southbound steering choices', (
   );
   assert.equal(
     net.chooseNextSegment('himalayan_expy_dharampur', 0, 0)?.targetSegmentId,
-    'nh5_narkanda',
-    'NH-5 continues straight to Solan/Shimla/Narkanda without forcing Tata Myst detour'
+    'nh5_dharampur_kumarhatti',
+    'NH-5 continues straight past Dharampur toward Solan/Shimla/Narkanda'
   );
   assert.equal(
     net.chooseNextSegment('himalayan_expy_dharampur', 1, 0)?.targetSegmentId,
-    'kumarhatti_nahan_joharji'
+    'nh5_dharampur_kumarhatti',
+    'No right-hand branch exists at Dharampur; the recommended NH-5 trunk wins'
   );
   assert.equal(
     net.chooseNextSegment('himalayan_expy_dharampur', -1, 0)?.targetSegmentId,
-    'kasauli_old_mall'
+    'kasauli_old_mall',
+    'Left at Dharampur is the scenic Kasauli ridge spur'
+  );
+  assert.equal(
+    net.chooseNextSegment('nh5_dharampur_kumarhatti', 0, 0)?.targetSegmentId,
+    'nh5_narkanda'
+  );
+  assert.equal(
+    net.chooseNextSegment('nh5_dharampur_kumarhatti', 1, 0)?.targetSegmentId,
+    'kumarhatti_nahan_joharji'
   );
 
   // Reverse (southbound) routing
@@ -208,6 +218,41 @@ test('Junction selection respects northbound and southbound steering choices', (
   assert.equal(
     net.choosePrevSegment('dwarka_expy', 0, 0)?.targetSegmentId,
     'spr_gurugram'
+  );
+});
+
+test('NH-5 trunk to Shimla and Rampur Bushahr never detours through Garkhal or Kasauli', () => {
+  const net = new RouteNetwork();
+  const walkRecommended = (start: string): string[] => {
+    const path: string[] = [];
+    let current: string | null = start;
+    for (let i = 0; i < 24 && current; i++) {
+      path.push(current);
+      const seg = net.getSegment(current);
+      const next = seg.nextOptions.find((o) => o.recommended) ?? seg.nextOptions[0];
+      current = next?.targetSegmentId ?? null;
+    }
+    return path;
+  };
+
+  for (const start of ['zirakpur_chd_border', 'pinjore_nh5']) {
+    const path = walkRecommended(start);
+    assert.ok(path.includes('himalayan_expy_dharampur'), `${start} reaches Dharampur NH-5`);
+    assert.ok(path.includes('nh5_dharampur_kumarhatti'), `${start} stays on NH-5 past Dharampur`);
+    assert.ok(path.includes('nh5_narkanda'), `${start} reaches Solan-Shimla-Narkanda NH-5`);
+    assert.ok(path.includes('nh5_rampur_bushahr'), `${start} continues to Rampur Bushahr`);
+    assert.ok(!path.includes('kasauli_old_mall'), `${start} must not force through Kasauli`);
+    assert.ok(!path.includes('kumarhatti_nahan_joharji'), `${start} must not force Nahan Rd`);
+  }
+
+  const fork = net.getSegment('himalayan_expy_dharampur');
+  const spur = net.getSegment('kasauli_old_mall');
+  const spurStart = spur.curve.getPoint(0);
+  const forkEnd = fork.curve.getPoint(1);
+  assert.ok(spurStart.distanceTo(forkEnd) < 0.5, 'Kasauli spur must split exactly at Dharampur');
+  assert.ok(
+    net.getSegment('kasauli_old_mall').width < net.getSegment('nh5_dharampur_kumarhatti').width,
+    'Kasauli is a narrow ridge spur, not the main NH-5'
   );
 });
 

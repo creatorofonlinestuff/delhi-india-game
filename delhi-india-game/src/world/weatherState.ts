@@ -560,26 +560,26 @@ export function computeDistantRidgeAtmosphere(
   }
   if (h < 7.8 || h >= 16.8) {
     return {
-      nearRidgeHex: '#55645d',
-      midRidgeHex: '#8a97a3',
-      farRidgeHex: '#c8b8b4',
+      nearRidgeHex: '#4f6353',
+      midRidgeHex: '#87958f',
+      farRidgeHex: '#c9c3b2',
       hazeOpacity: Math.min(0.88, 0.36 + micro.mistBandStrength * 0.42),
       ridgeLightScale: 0.78,
     };
   }
   if (micro.isRaining) {
     return {
-      nearRidgeHex: '#4f626a',
-      midRidgeHex: '#76899a',
-      farRidgeHex: '#aebecb',
+      nearRidgeHex: '#334c44',
+      midRidgeHex: '#5e7a78',
+      farRidgeHex: '#a3b7b8',
       hazeOpacity: 0.8,
       ridgeLightScale: 0.68,
     };
   }
   return {
-    nearRidgeHex: '#4f6a58',
-    midRidgeHex: '#8199a8',
-    farRidgeHex: '#d6e2ec',
+    nearRidgeHex: '#31513f',
+    midRidgeHex: '#5b7d74',
+    farRidgeHex: '#9fb6b2',
     hazeOpacity: Math.min(0.82, 0.32 + micro.mistBandStrength * 0.45),
     ridgeLightScale: 1.0,
   };

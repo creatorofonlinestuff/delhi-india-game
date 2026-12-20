@@ -27,9 +27,16 @@ test('buildCorridorElevationSamples increases monotonically from Gurugram plains
   assert.ok(tataMystSample, 'Expected sample near Tata Myst 400 km mark');
   assert.ok(tataMystSample.elevationM >= 1500);
 
+  const narkandaSample = samples.reduce((best, s) =>
+    Math.abs(s.km - 465) < Math.abs(best.km - 465) ? s : best
+  );
+  assert.ok(Math.abs(narkandaSample.km - 465) < 3, `Expected Narkanda ridge at ~465 km, got ${narkandaSample.km}`);
+  assert.ok(narkandaSample.elevationM >= 2600);
+
   const last = samples[samples.length - 1];
-  assert.ok(last.km >= 464, `Expected Narkanda ridge extension at ~465 km, got ${last.km}`);
-  assert.ok(last.elevationM >= 2600);
+  assert.ok(last.km >= 464, `Expected Narkanda/Rampur extension past 464 km, got ${last.km}`);
+  assert.ok(last.km > narkandaSample.km + 20, 'NH-5 continues beyond Narkanda toward Rampur Bushahr');
+  assert.ok(last.elevationM < narkandaSample.elevationM, 'Sutlej valley descends from Narkanda to Rampur');
 });
 
 test('getSteepSwitchbackZones highlights Dharampur incline and Kumarhatti to Kasauli switchbacks', () => {

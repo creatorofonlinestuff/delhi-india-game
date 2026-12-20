@@ -1814,10 +1814,10 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
   },
   {
     id: 'himalayan_expy_dharampur',
-    name: 'Himalayan Expy (NH-5) · Parwanoo – Kumarhatti',
-    region: 'Parwanoo – Timber Trail – Dharampur – Kumarhatti, HP',
+    name: 'Himalayan Expy (NH-5) · Parwanoo – Dharampur',
+    region: 'Parwanoo – Timber Trail – Jabli – Dharampur, HP',
     roadClass: 'expressway',
-    realKm: 22.5,
+    realKm: 13.0,
     speedLimitKmh: 82,
     simSpeedScale: 1.2,
     streetLightStyle: 'hill_bracket',
@@ -1827,23 +1827,19 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
     elevated: false,
     hasHeritageRailway: true,
     gpsStart: [30.805, 76.912],
-    gpsEnd: [30.892, 76.994],
+    gpsEnd: [30.8984, 77.0185],
     elevStartM: 585,
-    elevEndM: 1320,
+    elevEndM: 1180,
     points: [
       [-120, 62.0, -17780],
       [135, 84.0, -18060],
       [-85, 79.0, -18360],
       [245, 118.0, -18650],
-      [425, 142.0, -18960],
-      [215, 136.0, -19280],
-      [460, 172.0, -19600],
     ],
     features: [
       { id: 'parwanoo_breaker', kind: 'speed_breaker', name: 'Himachal Border Slowdown', t: 0.16 },
       { id: 'parwanoo_toll', kind: 'toll', name: 'Parwanoo Sanwara Toll · Timber Trail', t: 0.22 },
-      { id: 'giani_dhaba', kind: 'dhaba', name: 'Giani Da Dhaba · Dharampur', t: 0.65 },
-      { id: 'kumarhatti_breaker', kind: 'speed_breaker', name: 'Kumarhatti Junction Strip', t: 0.92 },
+      { id: 'giani_dhaba', kind: 'dhaba', name: 'Giani Da Dhaba · Dharampur', t: 0.94 },
     ],
     signs: [
       {
@@ -1867,14 +1863,13 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
         ],
       },
       {
-        t: 0.88,
-        shield: 'KUMARHATTI',
-        title: 'Kumarhatti NH-5 Split',
-        subtitle: 'Straight for Continuous NH-5 · Left for Kasauli Ridge · Right Optional',
+        t: 0.92,
+        shield: 'DHARAMPUR FORK',
+        title: 'Dharampur NH-5 Junction',
+        subtitle: 'Straight for Solan / Shimla · Left for Sanawar / Garkhal / Kasauli Ridge',
         destinations: [
           { arrow: '↑', place: 'NH-5 SOLAN · SHIMLA · NARKANDA', km: '65 km' },
-          { arrow: '←', place: 'KASAULI SUNSET RIDGE (1,820 m)', km: '16 km' },
-          { arrow: '→', place: 'OPTIONAL: NAHAN RD / TATA MYST', km: '18 km' },
+          { arrow: '←', place: 'KASAULI SUNSET RIDGE (1,820 m)', km: '14 km' },
         ],
       },
     ],
@@ -1883,6 +1878,66 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
     ],
     tunnels: [
       { id: 'jabli_sanwara_tunnel', name: 'Jabli–Sanwara Ridge Tunnel & Toy Rail Overlook', tStart: 0.28, tEnd: 0.35, hasRailwayParallel: true },
+    ],
+    nextOptions: [
+      {
+        targetSegmentId: 'nh5_dharampur_kumarhatti',
+        direction: 'straight',
+        label: 'Straight: Continuous NH-5 (Solan · Shimla · Narkanda)',
+        recommended: true,
+      },
+      {
+        targetSegmentId: 'kasauli_old_mall',
+        direction: 'left',
+        label: 'Left: Kasauli Ridge Spur via Sanawar & Garkhal (14 km Hairpins)',
+        recommended: false,
+      },
+    ],
+  },
+  {
+    id: 'nh5_dharampur_kumarhatti',
+    name: 'NH-5 · Dharampur – Kumarhatti',
+    region: 'Dharampur – Barog Approach – Kumarhatti, HP',
+    roadClass: 'hill_myst',
+    realKm: 9.5,
+    speedLimitKmh: 62,
+    simSpeedScale: 1.2,
+    streetLightStyle: 'hill_bracket',
+    bankAngle: 0.11,
+    width: 15.5,
+    hasMedian: true,
+    elevated: false,
+    hasHeritageRailway: true,
+    gpsStart: [30.8984, 77.0185],
+    gpsEnd: [30.892, 76.994],
+    elevStartM: 1180,
+    elevEndM: 1320,
+    points: [
+      [245, 118.0, -18650],
+      [425, 142.0, -18960],
+      [215, 136.0, -19280],
+      [460, 172.0, -19600],
+    ],
+    features: [
+      { id: 'kumarhatti_breaker', kind: 'speed_breaker', name: 'Kumarhatti Junction Strip', t: 0.9 },
+    ],
+    signs: [
+      {
+        t: 0.18,
+        shield: 'NH-5',
+        title: 'Continuous NH-5 · Barog – Solan – Shimla',
+        subtitle: 'Kasauli fork is behind you · Stay on NH-5 for the Shimla trunk',
+      },
+      {
+        t: 0.84,
+        shield: 'KUMARHATTI',
+        title: 'Kumarhatti NH-5 Split',
+        subtitle: 'Straight for Continuous NH-5 · Right for Nahan Rd / Tata Myst',
+        destinations: [
+          { arrow: '↑', place: 'NH-5 SOLAN · SHIMLA · NARKANDA', km: '65 km' },
+          { arrow: '→', place: 'OPTIONAL: NAHAN RD / TATA MYST', km: '18 km' },
+        ],
+      },
     ],
     throughContinuations: [
       { end: 'end', lengthM: 420, label: 'NH-5 Barog Tunnel / Solan – Shimla' },
@@ -1895,12 +1950,6 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
         recommended: true,
       },
       {
-        targetSegmentId: 'kasauli_old_mall',
-        direction: 'left',
-        label: 'Left: Kasauli Heritage Ridge & Mall Rd (16 km Steep Hairpins)',
-        recommended: false,
-      },
-      {
         targetSegmentId: 'kumarhatti_nahan_joharji',
         direction: 'right',
         label: 'Right: Optional Nahan Rd → Joharji / Tata Myst',
@@ -1910,10 +1959,10 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
   },
   {
     id: 'kasauli_old_mall',
-    name: 'Kasauli Heritage Ridge & Switchbacks',
-    region: 'Sanawar – Kasauli Mall & Sunset Point (1,820 m), HP',
+    name: 'Kasauli Ridge Spur (MDR-10) · Dharampur – Sanawar – Garkhal – Kasauli',
+    region: 'Dharampur – Sanawar – Garkhal – Kasauli Mall & Sunset Point (1,820 m), HP',
     roadClass: 'hill_nahan',
-    realKm: 16.0,
+    realKm: 14.0,
     speedLimitKmh: 48,
     simSpeedScale: 1.05,
     streetLightStyle: 'hill_bracket',
@@ -1921,12 +1970,12 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
     width: 10.5,
     hasMedian: false,
     elevated: false,
-    gpsStart: [30.892, 76.994],
+    gpsStart: [30.8984, 77.0185],
     gpsEnd: [30.8984, 76.9652],
-    elevStartM: 1320,
+    elevStartM: 1180,
     elevEndM: 1820,
     points: [
-      [460, 172.0, -19600],
+      [245, 118.0, -18650],
       [295, 194.0, -19780],
       [465, 218.0, -19980],
       [185, 242.0, -20160],
@@ -1936,14 +1985,21 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
     ],
     features: [
       { id: 'kasauli_sanawar_orchard', kind: 'landmark', name: 'Sanawar Mist & Apple Terrace', t: 0.34 },
+      { id: 'garkhal_bazaar', kind: 'landmark', name: 'Garkhal Bazaar & Kasauli Ridge Switchback', t: 0.62 },
       { id: 'kasauli_mall_view', kind: 'landmark', name: 'Kasauli Heritage Mall & Sunset Ridge (1,820 m)', t: 0.94 },
     ],
     signs: [
       {
-        t: 0.24,
-        shield: 'KASAULI',
-        title: 'Sanawar – Kasauli Steep Switchbacks',
-        subtitle: '+8.8% Gradient · Mist & Pine Ridge Ahead',
+        t: 0.16,
+        shield: 'MDR-10',
+        title: 'Kasauli Ridge Spur · Exiting NH-5',
+        subtitle: 'Sanawar → Garkhal → Kasauli · +8.8% Gradient · Through traffic stays on NH-5',
+      },
+      {
+        t: 0.58,
+        shield: 'GARKHAL',
+        title: 'Garkhal · Kasauli Ridge Switchbacks',
+        subtitle: 'Mist & Pine Ridge Ahead · 1,560 m ASL',
       },
       {
         t: 0.86,
@@ -2056,8 +2112,8 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
   },
   {
     id: 'nh5_narkanda',
-    name: 'NH-5 Constant: Solan – Shimla – Narkanda',
-    region: 'Barog – Solan – Shimla – Kufri – Narkanda Apple Orchards, HP',
+    name: 'NH-5 Constant: Solan – Shimla – Kufri – Theog – Narkanda',
+    region: 'Barog – Solan – Shimla – Kufri – Theog – Narkanda Apple Orchards, HP',
     roadClass: 'hill_myst',
     realKm: 65.0,
     speedLimitKmh: 62,
@@ -2106,6 +2162,60 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
     ],
     tunnels: [
       { id: 'barog_tunnel', name: 'Barog Tunnel (NH-5, single-bore heritage)', tStart: 0.38, tEnd: 0.44 },
+    ],
+    nextOptions: [
+      {
+        targetSegmentId: 'nh5_rampur_bushahr',
+        direction: 'straight',
+        label: 'Straight: NH-5 Sutlej Valley → Rampur Bushahr',
+        recommended: true,
+      },
+    ],
+  },
+  {
+    id: 'nh5_rampur_bushahr',
+    name: 'NH-5 · Narkanda – Kumarsain – Rampur Bushahr',
+    region: 'Narkanda – Kumarsain – Sutlej Gorge – Rampur Bushahr, HP',
+    roadClass: 'hill_myst',
+    realKm: 62.0,
+    speedLimitKmh: 62,
+    simSpeedScale: 1.45,
+    streetLightStyle: 'hill_bracket',
+    bankAngle: 0.1,
+    width: 11.5,
+    hasMedian: false,
+    elevated: false,
+    gpsStart: [31.257, 77.46],
+    gpsEnd: [31.449, 77.63],
+    elevStartM: 2700,
+    elevEndM: 1020,
+    points: [
+      [1100, 525.0, -23000],
+      [1420, 470.0, -23600],
+      [1240, 410.0, -24200],
+      [1600, 340.0, -24900],
+      [1480, 290.0, -25500],
+      [1780, 260.0, -26100],
+    ],
+    features: [
+      { id: 'sutlej_gorge_view', kind: 'landmark', name: 'Sutlej Gorge & Kinner Kailash View', t: 0.36 },
+      { id: 'kumarsain_orchards', kind: 'landmark', name: 'Kumarsain Apple Belt', t: 0.58 },
+      { id: 'rampur_bushahr_padola', kind: 'landmark', name: 'Rampur Bushahr · Padola Bazaar & Bushahr Palace', t: 0.96 },
+    ],
+    signs: [
+      {
+        t: 0.12,
+        shield: 'NH-5',
+        title: 'NH-5 · Rampur Bushahr',
+        subtitle: 'Sutlej Valley Descent · Kinnaur Road Ahead · Apple Country',
+        destinations: [{ arrow: '↑', place: 'RAMPUR BUSHAHR · KINNAUR', km: '62 km' }],
+      },
+      {
+        t: 0.82,
+        shield: 'RAMPUR',
+        title: 'Rampur Bushahr · Sutlej River Terrace',
+        subtitle: 'Padola Bazaar · Bushahr Palace · 1,020 m ASL',
+      },
     ],
     nextOptions: [],
   },
@@ -2165,7 +2275,9 @@ const NH5_HILL_SAFE_LIMIT_KMH = 62;
 const NH5_HILL_SEGMENT_IDS = new Set([
   'pinjore_nh5',
   'himalayan_expy_dharampur',
+  'nh5_dharampur_kumarhatti',
   'nh5_narkanda',
+  'nh5_rampur_bushahr',
   'kasauli_old_mall',
   'kumarhatti_nahan_joharji',
   'joharji_tata_myst',
@@ -2189,9 +2301,11 @@ export const CANONICAL_PATH_IDS = [
   'zirakpur_chd_border',
   'pinjore_nh5',
   'himalayan_expy_dharampur',
+  'nh5_dharampur_kumarhatti',
   'kumarhatti_nahan_joharji',
   'joharji_tata_myst',
   'nh5_narkanda',
+  'nh5_rampur_bushahr',
 ];
 
 export function computeRouteCumulativeKm(segmentId: string, t: number): number {
@@ -2222,10 +2336,12 @@ export function computeRouteCumulativeKm(segmentId: string, t: number): number {
     pinjore_nh5: 345,
     pinjore_parwanoo_bypass_ramp: 359,
     himalayan_expy_dharampur: 359,
+    nh5_dharampur_kumarhatti: 372,
     kasauli_old_mall: 381.5,
     kumarhatti_nahan_joharji: 381.5,
     joharji_tata_myst: 393.5,
     nh5_narkanda: 400,
+    nh5_rampur_bushahr: 465,
     amritsar_nh44: 331,
     uttarakhand_dehradun: 95,
   };
@@ -2323,13 +2439,15 @@ export const LANDMARK_JUMPS: LandmarkJump[] = [
   { id: 'chandigarh_madhya', label: 'Chandigarh Madhya Marg', segmentId: 'chandigarh_madhya_marg', t: 0.42, odometerKmHint: computeHintKm('chandigarh_madhya_marg', 0.42) },
   { id: 'zirakpur', label: 'Zirakpur / CHD Directional-T (~67 km to Ridge)', segmentId: 'zirakpur_chd_border', t: 0.25, odometerKmHint: computeHintKm('zirakpur_chd_border', 0.25) },
   { id: 'pinjore_nh5', label: 'Pinjore Gardens & Foothill Tunnel (NH-5)', segmentId: 'pinjore_nh5', t: 0.38, odometerKmHint: computeHintKm('pinjore_nh5', 0.38) },
-  { id: 'dharampur_dhaba', label: 'NH-5 Dharampur & Toy Train Ridge', segmentId: 'himalayan_expy_dharampur', t: 0.62, odometerKmHint: computeHintKm('himalayan_expy_dharampur', 0.62) },
+  { id: 'dharampur_dhaba', label: 'NH-5 Dharampur & Toy Train Ridge', segmentId: 'himalayan_expy_dharampur', t: 0.94, odometerKmHint: computeHintKm('himalayan_expy_dharampur', 0.94) },
+  { id: 'dharampur_fork', label: 'Dharampur Fork: NH-5 Shimla vs Kasauli Spur', segmentId: 'nh5_dharampur_kumarhatti', t: 0.02, odometerKmHint: computeHintKm('nh5_dharampur_kumarhatti', 0.02) },
   { id: 'kasauli_ridge', label: 'Kasauli Heritage Ridge (1,820 m)', segmentId: 'kasauli_old_mall', t: 0.35, odometerKmHint: computeHintKm('kasauli_old_mall', 0.35) },
   { id: 'kumarhatti_nahan', label: 'Optional: Kumarhatti → Nahan Rd (12 km)', segmentId: 'kumarhatti_nahan_joharji', t: 0.04, odometerKmHint: computeHintKm('kumarhatti_nahan_joharji', 0.04) },
   { id: 'joharji_myst', label: 'Optional: Joharji → Tata Myst (6.5 km)', segmentId: 'joharji_tata_myst', t: 0.04, odometerKmHint: computeHintKm('joharji_tata_myst', 0.04) },
   { id: 'tata_myst_gate', label: 'Tata Myst Gate (Kasauli Estate)', segmentId: 'joharji_tata_myst', t: 0.94, odometerKmHint: computeHintKm('joharji_tata_myst', 0.94) },
   { id: 'nh5_narkanda', label: 'NH-5 Solan – Shimla → Narkanda (2,700 m)', segmentId: 'nh5_narkanda', t: 0.12, odometerKmHint: computeHintKm('nh5_narkanda', 0.12) },
   { id: 'shimla_ridge', label: 'Shimla Heritage Ridge (2,206 m)', segmentId: 'nh5_narkanda', t: 0.54, odometerKmHint: computeHintKm('nh5_narkanda', 0.54) },
+  { id: 'rampur_bushahr', label: 'Rampur Bushahr · Sutlej Valley (1,020 m)', segmentId: 'nh5_rampur_bushahr', t: 0.94, odometerKmHint: computeHintKm('nh5_rampur_bushahr', 0.94) },
   { id: 'amritsar_golden', label: 'Amritsar · NH-44 Grand Trunk Plains (234 m)', segmentId: 'amritsar_nh44', t: 0.92, odometerKmHint: computeHintKm('amritsar_nh44', 0.92) },
   { id: 'uttarakhand_dehradun', label: 'Uttarakhand · Delhi–Dehradun Expy', segmentId: 'uttarakhand_dehradun', t: 0.22, odometerKmHint: computeHintKm('uttarakhand_dehradun', 0.22) },
 ];
@@ -2519,6 +2637,7 @@ export type SelectableDestinationId =
   | 'shimla_ridge'
   | 'amritsar_golden'
   | 'nh5_narkanda'
+  | 'rampur_bushahr'
   | 'pinjore_nh5'
   | 'dharampur'
   | 'kumarhatti'
@@ -2624,8 +2743,8 @@ export const SELECTABLE_DESTINATIONS: SelectableDestinationDef[] = [
     shortName: 'Dharampur',
     corridorTag: 'NH-5 Incline',
     segmentId: 'himalayan_expy_dharampur',
-    targetT: 0.78,
-    targetKm: 376.0,
+    targetT: 0.96,
+    targetKm: 372.0,
     elevationM: 1218,
   },
   {
@@ -2633,10 +2752,20 @@ export const SELECTABLE_DESTINATIONS: SelectableDestinationDef[] = [
     label: 'Kumarhatti Junction (NH-5 / Nahan)',
     shortName: 'Kumarhatti',
     corridorTag: 'NH-5 / Nahan Fork',
-    segmentId: 'himalayan_expy_dharampur',
+    segmentId: 'nh5_dharampur_kumarhatti',
     targetT: 0.96,
     targetKm: 381.5,
     elevationM: 1320,
+  },
+  {
+    id: 'rampur_bushahr',
+    label: 'Rampur Bushahr · Sutlej Valley (1,020 m)',
+    shortName: 'Rampur',
+    corridorTag: 'NH-5 Sutlej Continuation',
+    segmentId: 'nh5_rampur_bushahr',
+    targetT: 0.96,
+    targetKm: 527.0,
+    elevationM: 1020,
   },
   {
     id: 'tata_myst',
@@ -3255,6 +3384,7 @@ export class RouteNetwork {
         { id: 'kumarhatti', label: 'Kumarhatti', km: 381.5, lat: 30.892, lon: 76.994, elevationM: 1320 },
         { id: 'kasauli', label: 'Kasauli Ridge', km: 397.5, lat: 30.8984, lon: 76.9652, elevationM: 1820 },
         { id: 'narkanda', label: 'Narkanda NH-5', km: 446.5, lat: 31.257, lon: 77.46, elevationM: 2700 },
+        { id: 'rampur', label: 'Rampur Bushahr', km: 508.5, lat: 31.449, lon: 77.63, elevationM: 1020 },
       ];
     }
 

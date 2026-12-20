@@ -9,6 +9,7 @@ import {
   WeatherMode,
 } from '../sim/vehiclePhysics';
 import { fbmNoise2D, haversineKm } from '../sim/mathModels';
+import { ridgedMultifractal1D, ridgedMultifractal2D } from './ridgeNoise';
 import {
   DEFAULT_START_TIME_HOURS,
   evaluateContinuousTimeLighting,
@@ -1322,7 +1323,7 @@ export function buildWorldEnvironment(
       if (bake.rockWeight > 0.48 || (slope > 0.64 && hy > 30)) {
         tmpC.copy(cCliff).lerp(cRock, Math.min(0.85, 0.35 + bake.rockWeight * 0.45));
       } else if (hy > 420) {
-        tmpC.copy(cPineRidge).lerp(cSnowCrest, Math.min(0.45, (hy - 420) / 140));
+        tmpC.copy(cPineRidge).lerp(cSnowCrest, Math.min(0.14, (hy - 420) / 700));
       } else if (hy > 265) {
         tmpC
           .copy(cPineRidge)
@@ -1416,13 +1417,13 @@ export function buildWorldEnvironment(
       const u = i / segs;
       const x = (u - 0.5) * span;
       const env = Math.sin(u * Math.PI);
-      const n1 = 0.5 + 0.5 * fbmNoise2D(u * 5.6 + seedPhase, seedPhase * 2.7, 4);
-      const n2 = 0.5 + 0.5 * fbmNoise2D(u * 13.4 - seedPhase * 1.3, seedPhase * 5.1, 3);
-      const n3 = 0.5 + 0.5 * fbmNoise2D(u * 27.2 + seedPhase * 2.2, seedPhase * 8.3, 2);
+      const n1 = ridgedMultifractal1D(u * 4.2 + seedPhase * 3.1, 5, 101);
+      const n2 = ridgedMultifractal1D(u * 11.7 - seedPhase * 2.2, 4, 211);
+      const n3 = ridgedMultifractal1D(u * 26.5 + seedPhase * 5.3, 3, 307);
       // Sharp needle spires break the silhouette into true jagged Himalayan crests.
       const spire = Math.pow(Math.abs(Math.sin(u * Math.PI * 19 + seedPhase * 4.1)), 7) * 0.16;
       const profile = THREE.MathUtils.smoothstep(
-        0.14 + n1 * 0.54 + n2 * 0.22 + n3 * 0.08 + spire,
+        0.16 + (n1 * 0.58 + n2 * 0.24 + n3 * 0.1) * 1.55 + spire,
         0.12,
         0.94
       );
@@ -1474,12 +1475,14 @@ export function buildWorldEnvironment(
       const a = (i / segs) * Math.PI * 2;
       const ux = Math.cos(a);
       const uz = Math.sin(a);
-      const n1 = 0.5 + 0.5 * fbmNoise2D(ux * 3.1 + seed * 7.1, uz * 3.1 - seed * 2.3, 4);
-      const n2 = 0.5 + 0.5 * fbmNoise2D(ux * 8.7 - seed * 3.3, uz * 8.7 + seed * 5.1, 3);
-      const n3 = 0.5 + 0.5 * fbmNoise2D(ux * 19.4 + seed * 2.2, uz * 19.4 - seed * 1.7, 2);
-      const profile = THREE.MathUtils.clamp(n1 * 0.55 + n2 * 0.28 + n3 * 0.17, 0, 1);
-      const spire = Math.pow(Math.abs(Math.sin(a * 7 + seed * 3.1)), 8) * 0.18;
-      const hFrac = Math.min(1.15, 0.24 + 0.76 * Math.pow(profile, 1.18) + spire);
+      const n1 = ridgedMultifractal2D(ux * 2.6 + seed * 4.1, uz * 2.6 - seed * 1.7, 5, 101);
+      const n2 = ridgedMultifractal2D(ux * 7.3 - seed * 2.3, uz * 7.3 + seed * 3.9, 4, 211);
+      const n3 = ridgedMultifractal2D(ux * 17.1 + seed * 1.3, uz * 17.1 - seed * 4.4, 3, 307);
+      // Sharp needle spires break the silhouette into true jagged Himalayan crests.
+      const spire = Math.pow(Math.abs(Math.sin(a * 23 + seed * 4.7)), 9) * 0.14;
+      const profile = THREE.MathUtils.clamp((n1 * 0.3 + n2 * 0.4 + n3 * 0.3) * 1.9, 0, 1);
+      const pointed = Math.pow(profile, 2.4);
+      const hFrac = Math.min(1.12, 0.1 + 1.0 * pointed + spire);
       const topY = baseHeight + crestHeight * hFrac;
       const x = ux * radius;
       const z = uz * radius;
@@ -1541,18 +1544,22 @@ export function buildWorldEnvironment(
   });
   materialsToDispose.push(frontRidgeMat, midBrownRidgeMat, oliveCrestRidgeMat, farRidgeMat);
 
+  const himalayaBackdrop = new THREE.Group();
+  himalayaBackdrop.name = 'HimalayaDistanceBackdrop';
+  farMountainGroup.add(himalayaBackdrop);
+
   if (!isCustomPan) {
     const shivalikOuter = buildRidgeBand(9600, 560, 96, 0.4, frontRidgeMat);
     shivalikOuter.position.set(200, 18, -22150);
-    farMountainGroup.add(shivalikOuter);
+    himalayaBackdrop.add(shivalikOuter);
 
     const shivalikMid = buildRidgeBand(10400, 720, 96, 1.15, oliveCrestRidgeMat);
     shivalikMid.position.set(160, 26, -22850);
-    farMountainGroup.add(shivalikMid);
+    himalayaBackdrop.add(shivalikMid);
 
     const himalayaBack = buildRidgeBand(11600, 860, 110, 1.7, farRidgeMat);
     himalayaBack.position.set(200, 45, -23450);
-    farMountainGroup.add(himalayaBack);
+    himalayaBackdrop.add(himalayaBack);
 
     const ukRange = buildRidgeBand(5800, 360, 68, 2.5, midBrownRidgeMat);
     ukRange.rotation.y = -Math.PI / 2;
@@ -1680,9 +1687,9 @@ export function buildWorldEnvironment(
         (118 + 150 * elevNorm) * reliefScale,
         0.7,
         240,
-        0x2c473a,
-        0x466a52,
-        0xcfe0d6,
+        0x1e3026,
+        0x4f7a5c,
+        0xd8e6dc,
         1.02,
         panHorizonMat
       )
@@ -1694,9 +1701,9 @@ export function buildWorldEnvironment(
         (168 + 230 * elevNorm) * reliefScale,
         1.9,
         220,
-        0x3f5964,
-        0x6d8794,
-        0xdde8f1,
+        0x2c4650,
+        0x718f92,
+        0xe2edf2,
         0.7,
         panHorizonMat
       )
@@ -1708,8 +1715,8 @@ export function buildWorldEnvironment(
         (232 + 320 * elevNorm) * reliefScale,
         3.1,
         200,
-        0x6e8798,
-        0xa3b8c8,
+        0x4e6a78,
+        0x9db6bd,
         0xeef5fc,
         0.45,
         panHorizonMat
@@ -4307,10 +4314,10 @@ export function buildWorldEnvironment(
   }
 
   // Extra dense Himalayan Chir/Deodar pine forest grove around Tata Myst Kasauli, Kumarhatti & NH-5 Narkanda (>= 800m only)
-  const extraHillPines = isSoftwareGl ? 1350 : 2400;
+  const extraHillPines = isSoftwareGl ? 2200 : 4200;
   for (let i = 0; i < extraHillPines; i++) {
     const px = -240 + tRand() * 1750;
-    const pz = -18600 - tRand() * 4800;
+    const pz = -18600 - tRand() * 7600;
     if (Math.hypot(px - 460, pz + 20920) < 58) continue;
     if (isNearAnyRoad(px, pz, 6.8)) continue;
     const py = getSculptedHillY(px, pz) - (isSoftwareGl ? 2.6 : 1.7);
@@ -5158,6 +5165,11 @@ export function buildWorldEnvironment(
       // Distant jagged Himalayan backdrop: always around the player on pan
       // routes, and on the canonical route it grows monotonically with altitude
       // instead of popping into view at full size.
+      if (!isCustomPan) {
+        // Keep the layered Himalayan backdrop ~8 km ahead instead of letting the
+        // road run straight through it once the player passes Kumarhatti/Narkanda.
+        himalayaBackdrop.position.z = Math.min(0, playerPos.z + 14150);
+      }
       const altFade = THREE.MathUtils.clamp((playerPos.y - 18) / 150, 0, 1);
       const showHorizon = horizonEnabled && (isCustomPan || altFade > 0.02);
       panHorizonGroup.visible = showHorizon;

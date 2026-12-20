@@ -260,7 +260,7 @@ test('Explore mode steps out of the car and walks smoothly grounded on terrain a
 test('Hill climbs report positive gradientPct, high engineLoad, and Kasauli Heritage Ridge arrival', () => {
   const net = new RouteNetwork();
   const state = createInitialPlayerState(net);
-  jumpPlayerToSegment(net, state, 'kasauli_old_mall', 0.90, 395);
+  jumpPlayerToSegment(net, state, 'kasauli_old_mall', 0.95, 395);
   const input = {
     throttle: true,
     brake: false,
@@ -302,7 +302,7 @@ test('stepPlayerVehicle resolves traffic and barrier collisions and supports sel
 
   // Verify selectable destination triggers arrival at Dharampur on NH-5 without forcing Tata Myst
   const destState = createInitialPlayerState(net);
-  jumpPlayerToSegment(net, destState, 'himalayan_expy_dharampur', 0.76, 375);
+  jumpPlayerToSegment(net, destState, 'himalayan_expy_dharampur', 0.95, 375);
   let destArrived = false;
   for (let i = 0; i < 40; i++) {
     const destRes = stepPlayerVehicle(

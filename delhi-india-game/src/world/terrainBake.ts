@@ -130,11 +130,12 @@ function rawGeologicalHeight(x: number, z: number): number {
 
     const ramp = Math.min(1, (north - 16600) / 2200);
     const ridgedMacro = ridgedFbm2D(wx * 0.0018, wz * 0.0018, 4, 307) * 52;
+    const ridgedCrag = ridgedFbm2D(wx * 0.0062, wz * 0.0062, 3, 811) * 18;
     const strataTilt = Math.sin(wx * 0.0031 + wz * 0.0024) * 14;
     const gully = Math.sin(wx * 0.014 + Math.cos(wz * 0.009) * 1.4) * 4.5;
 
     base +=
-      ((ridgedMacro + strataTilt + gully - 24) * ramp +
+      ((ridgedMacro + ridgedCrag + strataTilt + gully - 24) * ramp +
         kasauliRidgeBoost +
         dagshaiSpurBoost +
         peaceCrest +
