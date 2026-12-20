@@ -4925,3 +4925,397 @@ body.night-shield-active .cockpit-brake-pod {
     grid-template-columns: 20px minmax(0, 1fr) 68px;
   }
 }
+
+/* --- Himalayan Expedition drawer (shadcn-style primitives, vanilla DOM) --- */
+
+.expedition-trigger {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 66;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid var(--cockpit-hairline);
+  border-radius: 999px;
+  background: linear-gradient(160deg, rgba(20, 21, 24, 0.94), rgba(8, 9, 11, 0.96));
+  color: var(--cockpit-text);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.expedition-trigger:hover {
+  border-color: var(--cockpit-amber-dim);
+  color: var(--cockpit-amber-bright);
+}
+
+.expedition-trigger-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(245, 179, 1, 0.14);
+  color: var(--cockpit-amber-bright);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+}
+
+.expedition-scrim {
+  z-index: 80;
+}
+
+.expedition-panel {
+  width: min(560px, 96vw);
+}
+
+.expedition-hero {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 7px;
+}
+
+.expedition-clock {
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--cockpit-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.expedition-muted {
+  font-size: 10px;
+  color: var(--cockpit-text-dim);
+  letter-spacing: 0.04em;
+}
+
+.expedition-phase-label {
+  margin: 0 0 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--cockpit-text-dim);
+}
+
+.expedition-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid var(--cockpit-hairline);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--cockpit-text-dim);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.expedition-badge strong {
+  color: var(--cockpit-text);
+  font-weight: 900;
+}
+
+.expedition-badge.is-amber { color: var(--cockpit-amber-bright); border-color: var(--cockpit-amber-dim); }
+.expedition-badge.is-green { color: #7ee2a8; border-color: rgba(126, 226, 168, 0.35); }
+.expedition-badge.is-red { color: #ff8b8b; border-color: rgba(255, 139, 139, 0.35); }
+
+.expedition-slider-row {
+  display: block;
+  margin-bottom: 13px;
+  padding: 10px 11px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.expedition-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--cockpit-amber);
+}
+
+.expedition-slider-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.expedition-slider-head em {
+  color: var(--cockpit-text);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.expedition-slider {
+  width: 100%;
+  margin: 9px 0 4px;
+  accent-color: var(--cockpit-amber);
+}
+
+.expedition-slider-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 8px;
+  color: var(--cockpit-text-dim);
+  letter-spacing: 0.08em;
+}
+
+.expedition-progress-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.expedition-progress-row {
+  padding: 8px 10px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.expedition-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--cockpit-text-dim);
+}
+
+.expedition-progress-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.expedition-progress-head strong {
+  color: var(--cockpit-text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.expedition-progress {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.expedition-progress > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cockpit-amber);
+  transition: width 180ms ease-out;
+}
+
+.expedition-progress > span.is-cyan { background: #4cc9f0; }
+.expedition-progress > span.is-amber { background: var(--cockpit-amber); }
+.expedition-progress > span.is-green { background: #55d187; }
+.expedition-progress > span.is-red { background: #ef5b5b; }
+
+.expedition-progress-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 9px;
+  color: var(--cockpit-text-dim);
+  letter-spacing: 0.04em;
+}
+
+.expedition-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.expedition-zone-card {
+  margin-bottom: 13px;
+  padding: 12px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 10px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01));
+}
+
+.expedition-zone-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.expedition-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: var(--cockpit-amber);
+}
+
+.expedition-zone-title {
+  margin: 3px 0 1px;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+}
+
+.expedition-signal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.expedition-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cockpit-hairline);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.expedition-signal i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.expedition-signal.is-green { color: #7ee2a8; border-color: rgba(126, 226, 168, 0.35); }
+.expedition-signal.is-amber { color: var(--cockpit-amber-bright); border-color: var(--cockpit-amber-dim); }
+.expedition-signal.is-red { color: #ff8b8b; border-color: rgba(255, 139, 139, 0.35); }
+
+.expedition-wait {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--cockpit-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.expedition-reason {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--cockpit-text-dim);
+}
+
+.expedition-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.expedition-convoy-list {
+  display: grid;
+  gap: 6px;
+}
+
+.expedition-convoy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.expedition-convoy-icon {
+  display: inline-flex;
+  color: var(--cockpit-amber-bright);
+}
+
+.expedition-convoy-name {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.expedition-convoy-empty {
+  padding: 12px;
+  border: 1px dashed var(--cockpit-hairline);
+  border-radius: 8px;
+  color: var(--cockpit-text-dim);
+  font-size: 10.5px;
+  text-align: center;
+}
+
+.expedition-digest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.expedition-digest {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: rgba(245, 179, 1, 0.1);
+  color: var(--cockpit-amber-bright);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9.5px;
+}
+
+.expedition-reset {
+  width: 100%;
+  margin-top: 4px;
+}
+
+[data-tooltip] {
+  position: relative;
+}
+
+[data-tooltip]:hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  transform: translateX(-50%);
+  max-width: 240px;
+  padding: 5px 8px;
+  border: 1px solid var(--cockpit-hairline);
+  border-radius: 6px;
+  background: rgba(9, 10, 12, 0.98);
+  color: var(--cockpit-text);
+  font-size: 9.5px;
+  line-height: 1.35;
+  white-space: normal;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+}
+
+@media (max-width: 720px) {
+  .expedition-trigger {
+    left: 8px;
+    bottom: 8px;
+  }
+
+  .expedition-panel {
+    width: 100vw;
+  }
+}

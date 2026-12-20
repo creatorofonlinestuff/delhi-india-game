@@ -44,6 +44,15 @@ import {
   GeofencedMicroClimate,
 } from './weatherState';
 import {
+  applyHimachalLandmarkGlow,
+  createHimachalLandmark,
+  type HimachalLandmarkHandle,
+} from './himachalLandmarks';
+import {
+  evaluateHimalayanConditions,
+  type HimalayanNightGlow,
+} from '../sim/himalayanConditions';
+import {
   computeCorridorCutFill,
   sampleBakedTerrain,
 } from './terrainBake';
@@ -1794,6 +1803,12 @@ export function buildWorldEnvironment(
   let openHandHead: THREE.Group | null = null;
   let timberGondolas: THREE.Group[] = [];
   let heritageTrainRig: { trainMesh: THREE.Group; spanMeters: number } | null = null;
+  const himachalLandmarks: HimachalLandmarkHandle[] = [];
+  let himachalGlow: HimalayanNightGlow = {
+    cableCarCabins: 0,
+    dhabaStringLights: 0,
+    chevronMarkers: 0,
+  };
 
   const roadStencilLabels: Array<{ segmentId: string; t: number; label: string }> = [
     { segmentId: 'dwarka_expy', t: 0.18, label: 'NH 248BB' },
@@ -2690,6 +2705,28 @@ export function buildWorldEnvironment(
             endSample.position.z - endSample.tangent.z
           );
           group.add(myst);
+        } else {
+          const himachalKind =
+            feat.id === 'pinjore_gardens'
+              ? 'pinjore_gardens_turnoff'
+              : feat.id === 'barog_tunnel_climb'
+                ? 'barog_tunnel_portal'
+                : feat.id === 'solan_brewery_ridge'
+                  ? 'solan_brewery_ridge'
+                  : feat.id === 'shimla_ridge_jakhoo'
+                    ? 'shimla_ridge_jakhoo'
+                    : feat.id === 'narkanda_view'
+                      ? 'narkanda_apple_orchards'
+                      : feat.id === 'sutlej_gorge_view'
+                        ? 'rampur_sutlej_gorge'
+                        : null;
+          if (himachalKind) {
+            const handle = createHimachalLandmark(himachalKind);
+            orientOnRoad(handle.group, seg, feat.t);
+            handle.group.translateX(seg.width * 0.5 + 15);
+            group.add(handle.group);
+            himachalLandmarks.push(handle);
+          }
         }
       }
     }
@@ -5047,6 +5084,20 @@ export function buildWorldEnvironment(
         elevationM
       );
 
+      const himachal = evaluateHimalayanConditions({
+        hours: timeHours,
+        rainIntensity:
+          microClimate?.rainIntensity ??
+          (weather === 'monsoon' ? 0.62 : weather === 'winter' ? 0.12 : 0),
+        mistBandStrength:
+          microClimate?.mistBandStrength ??
+          (weather === 'winter' ? 0.72 : weather === 'monsoon' ? 0.5 : 0.12),
+      });
+      himachalGlow = himachal.nightGlow;
+      for (const handle of himachalLandmarks) {
+        applyHimachalLandmarkGlow(handle, himachalGlow);
+      }
+
       const { mountainWeather, heightFog } = latestLighting.atmosphere;
       hemi.intensity = Math.min(hemi.intensity, 0.95);
       if (isCustomPan && panPlan) {
@@ -5218,6 +5269,13 @@ export function buildWorldEnvironment(
       if (timberGondolas.length >= 2) {
         timberGondolas[0].position.x = Math.sin(animTime * 0.45) * 18;
         timberGondolas[1].position.x = -Math.sin(animTime * 0.45) * 18;
+      }
+      for (const handle of himachalLandmarks) {
+        handle.animatedCabins.forEach((cabin, i) => {
+          const baseX = (cabin.userData.baseX as number | undefined) ?? 0;
+          cabin.position.x = baseX + Math.sin(animTime * 0.42 + i * 2.1) * 6;
+          cabin.position.y += Math.sin(animTime * 1.7 + i) * 0.002;
+        });
       }
       if (heritageTrainRig) {
         const travelHalf = Math.max(40, heritageTrainRig.spanMeters * 0.5 - 32);

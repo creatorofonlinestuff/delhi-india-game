@@ -2136,7 +2136,9 @@ const RAW_SEGMENTS: RoadSegmentDef[] = [
       [1100, 525.0, -23000],
     ],
     features: [
+      { id: 'solan_brewery_ridge', kind: 'landmark', name: 'Solan Brewery Ridge Townscape', t: 0.12 },
       { id: 'barog_tunnel_climb', kind: 'landmark', name: 'Barog & Solan NH-5 Orchard Slope', t: 0.28 },
+      { id: 'shimla_ridge_jakhoo', kind: 'landmark', name: 'Shimla Ridge & Jakhoo Silhouette', t: 0.52 },
       { id: 'shimla_tunnel', kind: 'bounce', name: 'Dhalli – Kufri Pine Ridge Crest', t: 0.58, spanMeters: 90 },
       { id: 'narkanda_view', kind: 'landmark', name: 'Hatu Peak & Narkanda Apple Orchards (2,700 m)', t: 0.88 },
     ],

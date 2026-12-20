@@ -96,6 +96,28 @@ import {
   evaluateAdaptiveHeadlights,
   HeadlightBeamMode,
 } from '../sim/headlightLogic';
+import { evaluateHimalayanConditions } from '../sim/himalayanConditions';
+import {
+  BRO_LANDSLIDE_ZONES,
+  broCyclePhase,
+  planBroPassage,
+  type BroConvoyVehicle,
+  type BroDirection,
+} from '../sim/broLandslide';
+import {
+  appendGhostFrame,
+  buildReferenceGhostTrace,
+  compareGhostTelemetry,
+  createEmptyGhostTrace,
+  createGhostCommitment,
+  getGhostSector,
+  resolveGhostSectorForSegment,
+  verifyGhostTrace,
+  type GhostCommitmentRecord,
+  type GhostSectorId,
+  type GhostTrace,
+} from '../sim/ghostTrial';
+import { ExpeditionDrawer, type ExpeditionSnapshot } from '../ui/expeditionDrawer';
 import {
   clearJourneyStorage,
   createResilientJourneyStorage,
@@ -390,6 +412,19 @@ export class DriveSimulation extends xb.Script {
     rightLit: false,
   };
   private triggeredMilestones = new Set<AtmosphereMilestoneId>();
+
+  // Himalayan expedition drawer: weather optics, BRO slide control, ghost trial
+  private expeditionDrawer!: ExpeditionDrawer;
+  private expeditionElapsedS = 0;
+  private expeditionZone = BRO_LANDSLIDE_ZONES[0];
+  private expeditionGhostSector: GhostSectorId = 'parwanoo_dharampur_climb';
+  private ghostReferenceTrace: GhostTrace = createEmptyGhostTrace('parwanoo_dharampur_climb');
+  private ghostReferenceCommitment: GhostCommitmentRecord | null = null;
+  private ghostReferenceVerified = false;
+  private playerGhostTrace: GhostTrace = createEmptyGhostTrace('parwanoo_dharampur_climb');
+  private ghostRecordStartOdoM = 0;
+  private lastGhostRecordMs = 0;
+  private lastExpeditionUiMs = 0;
 
   constructor(private isSoftwareGl: boolean) {
     super();
@@ -1198,6 +1233,7 @@ export class DriveSimulation extends xb.Script {
       void this.loadExternalRouteFromUrl(routeUrlParam, routeDebugParam);
     }
 
+    this.initExpeditionSystems();
     this.lastClockMs = performance.now();
     void this.fetchLiveEnvironmentTelemetry();
   }
@@ -1653,6 +1689,158 @@ export class DriveSimulation extends xb.Script {
       weatherSeed: this.config.weatherSeed ?? 137,
       slopeAspectRad: terrainSample.aspectRad,
     });
+  }
+
+  private initExpeditionSystems(): void {
+    this.setGhostSector(resolveGhostSectorForSegment(this.playerState.segmentId), true);
+    this.expeditionDrawer = new ExpeditionDrawer({
+      host: document.body,
+      onSetTimeHours: (hours) => this.setExpeditionTimeHours(hours),
+      onResetGhost: () => this.resetGhostRecording(),
+    });
+  }
+
+  private setGhostSector(sectorId: GhostSectorId, force = false): void {
+    if (!force && sectorId === this.expeditionGhostSector) return;
+    this.expeditionGhostSector = sectorId;
+    this.ghostReferenceTrace = buildReferenceGhostTrace(getGhostSector(sectorId));
+    this.ghostReferenceCommitment = createGhostCommitment(this.ghostReferenceTrace);
+    this.ghostReferenceVerified = verifyGhostTrace(
+      this.ghostReferenceTrace,
+      this.ghostReferenceCommitment
+    );
+    this.resetGhostRecording();
+  }
+
+  private resetGhostRecording(): void {
+    this.playerGhostTrace = createEmptyGhostTrace(this.expeditionGhostSector);
+    this.ghostRecordStartOdoM = this.playerState.odometerKm * 1000;
+    this.lastGhostRecordMs = 0;
+  }
+
+  private setExpeditionTimeHours(hours: number): void {
+    const clamped = ((hours % 24) + 24) % 24;
+    this.playerState.timeOfDayHours = clamped;
+    this.config.timeOfDay = timeHoursToPresetMode(clamped);
+    this.syncWeatherEnvironment(true);
+    this.renderImmediateFrame();
+  }
+
+  private buildOncomingConvoy(): BroConvoyVehicle[] {
+    const cycle = broCyclePhase(this.expeditionZone, this.expeditionElapsedS);
+    const playerDirection: BroDirection = this.playerState.tripDirection >= 0 ? 'up' : 'down';
+    const opposite: BroDirection = playerDirection === 'up' ? 'down' : 'up';
+    if (cycle.openDirection !== opposite) return [];
+    const phase = this.expeditionElapsedS;
+    return [
+      {
+        id: 'hrtc_volvo_1',
+        kind: 'hrtc_volvo',
+        direction: opposite,
+        distanceToZoneM: 260 + Math.sin(phase / 9) * 140,
+        speedKmh: 34,
+        lengthM: 12,
+        massTonnes: 16,
+      },
+      {
+        id: 'apple_truck_1',
+        kind: 'apple_truck',
+        direction: opposite,
+        distanceToZoneM: 420 + Math.cos(phase / 13) * 120,
+        speedKmh: 26,
+        lengthM: 9,
+        massTonnes: 24,
+      },
+    ];
+  }
+
+  private buildExpeditionSnapshot(): ExpeditionSnapshot {
+    const micro = this.currentMicroClimate;
+    const condition = evaluateHimalayanConditions({
+      hours: this.playerState.timeOfDayHours,
+      rainIntensity:
+        micro?.rainIntensity ??
+        (this.config.weatherMode === 'monsoon'
+          ? 0.62
+          : this.config.weatherMode === 'winter'
+            ? 0.12
+            : 0),
+      mistBandStrength:
+        micro?.mistBandStrength ??
+        (this.config.weatherMode === 'winter'
+          ? 0.72
+          : this.config.weatherMode === 'monsoon'
+            ? 0.5
+            : 0.12),
+      speedKmh: Math.abs(this.playerState.speedKmh),
+      altitudeM: this.playerState.gps.elevationM,
+    });
+    const zone = this.expeditionZone;
+    const zoneSegLength = this.network.getSegment(zone.segmentId).worldLength;
+    const playerDistanceToZoneM =
+      this.playerState.segmentId === zone.segmentId
+        ? Math.abs(zone.t * zoneSegLength - this.playerState.s)
+        : 900;
+    const passage = planBroPassage({
+      zone,
+      playerDirection: this.playerState.tripDirection >= 0 ? 'up' : 'down',
+      playerDistanceToZoneM,
+      playerSpeedKmh: Math.abs(this.playerState.speedKmh),
+      oncoming: this.buildOncomingConvoy(),
+      elapsedInCycleS: this.expeditionElapsedS,
+    });
+    const commitment = this.ghostReferenceCommitment;
+    return {
+      condition,
+      speedKmh: Math.abs(this.playerState.speedKmh),
+      altitudeM: this.playerState.gps.elevationM,
+      zone,
+      passage,
+      ghostSectorId: this.expeditionGhostSector,
+      ghostSectorLabel: getGhostSector(this.expeditionGhostSector).label,
+      ghostVerified: this.ghostReferenceVerified,
+      ghostDigestShort: commitment
+        ? `${commitment.digestHex.slice(0, 10)}…${commitment.digestHex.slice(-6)}`
+        : '--',
+      ghostComparison: compareGhostTelemetry(
+        this.playerGhostTrace.frames,
+        this.ghostReferenceTrace
+      ),
+      ghostFrameCount: this.playerGhostTrace.frames.length,
+    };
+  }
+
+  private recordGhostFrame(brakeActive: boolean): void {
+    const speed = Math.abs(this.playerState.speedKmh);
+    const lateralG = Math.min(
+      2.4,
+      Math.pow(speed / Math.max(12, this.playerState.recommendedCurveSpeedKmh), 2) * 0.3
+    );
+    const wetSlip = this.currentMicroClimate
+      ? (1 - this.currentMicroClimate.gripMultiplier) * 0.6
+      : 0;
+    this.playerGhostTrace = appendGhostFrame(this.playerGhostTrace, {
+      tS: this.playerState.elapsedSeconds,
+      distanceM: Math.max(0, this.playerState.odometerKm * 1000 - this.ghostRecordStartOdoM),
+      speedKmh: speed,
+      brake: brakeActive ? 1 : 0,
+      lateralG,
+      tireSlip: Math.min(1, Math.max(0, (lateralG - 0.25) * 0.45 + wetSlip)),
+    });
+  }
+
+  private stepExpeditionSystems(rawDt: number, nowMs: number, brakeActive: boolean): void {
+    this.expeditionElapsedS += rawDt;
+    const sector = resolveGhostSectorForSegment(this.playerState.segmentId);
+    if (sector !== this.expeditionGhostSector) this.setGhostSector(sector);
+    if (nowMs - this.lastGhostRecordMs >= 500) {
+      this.lastGhostRecordMs = nowMs;
+      this.recordGhostFrame(brakeActive);
+    }
+    if (nowMs - this.lastExpeditionUiMs >= 250) {
+      this.lastExpeditionUiMs = nowMs;
+      this.expeditionDrawer.update(this.buildExpeditionSnapshot(), nowMs);
+    }
   }
 
   private renderImmediateFrame(): void {
@@ -3331,6 +3519,7 @@ export class DriveSimulation extends xb.Script {
         ? this.currentMicroClimate.outsideTempC
         : THREE.MathUtils.clamp(34 - Math.max(0, this.playerState.gps.elevationM - 216) * 0.0065, 8, 36);
     const brakeActive = input.brake || input.handbrake;
+    this.stepExpeditionSystems(rawDt, nowMs, brakeActive);
     this.brakeTempC = this.playerState.brakeTempC;
     this.syncMathAndWorldEvents(rawDt, nowMs);
     this.cabinClimate = stepCabinClimateState(
