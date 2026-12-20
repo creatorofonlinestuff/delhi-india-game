@@ -3759,3 +3759,1169 @@ body.night-shield-active .cockpit-brake-pod {
 .pan-place-media a { color: #93c5fd; overflow-wrap: anywhere; }
 .google-route-preview iframe { width: 100%; height: 210px; border: 0; border-radius: 8px; margin-top: 0.5rem; }
 .google-route-preview a { color: #93c5fd; }
+
+/* =========================================================================
+   MOTORSPORT COCKPIT OVERHAUL · carbon & amber design language
+   Translucent carbon surfaces, 1px hairlines, amber instrumentation.
+   No backdrop-filter (software WebGL / XR rendering budget).
+   ========================================================================= */
+
+:root {
+  --cockpit-carbon-950: #060708;
+  --cockpit-carbon-900: rgba(10, 11, 12, 0.94);
+  --cockpit-carbon-800: rgba(16, 17, 19, 0.9);
+  --cockpit-carbon-700: rgba(24, 25, 28, 0.82);
+  --cockpit-carbon-600: rgba(33, 34, 38, 0.72);
+  --cockpit-amber: #f5b301;
+  --cockpit-amber-bright: #ffd166;
+  --cockpit-amber-dim: rgba(245, 179, 1, 0.55);
+  --cockpit-hairline: rgba(245, 179, 1, 0.24);
+  --cockpit-hairline-soft: rgba(255, 255, 255, 0.09);
+  --cockpit-teal: #5eead4;
+  --cockpit-red: #ef4444;
+  --cockpit-text: #f2f0ea;
+  --cockpit-text-dim: #9a9b9f;
+}
+
+#game-ui,
+#game-ui input,
+#game-ui select,
+#game-ui button,
+#game-ui output {
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Shared surfaces --------------------------------------------------- */
+
+.hud-pill-btn {
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(28, 29, 33, 0.9), rgba(13, 14, 16, 0.92));
+  color: var(--cockpit-text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.hud-pill-btn:hover {
+  background: linear-gradient(180deg, rgba(38, 39, 44, 0.95), rgba(18, 19, 22, 0.95));
+  border-color: var(--cockpit-amber-dim);
+  color: var(--cockpit-amber-bright);
+}
+
+.hud-pill-btn.active,
+.hud-pill-btn.ai-active {
+  background: linear-gradient(180deg, rgba(245, 179, 1, 0.2), rgba(245, 179, 1, 0.08));
+  border-color: var(--cockpit-amber-dim);
+  color: var(--cockpit-amber-bright);
+  box-shadow: inset 0 0 0 1px rgba(245, 179, 1, 0.08), 0 0 14px rgba(245, 179, 1, 0.1);
+}
+
+.hud-pill-btn.warn {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.24), rgba(127, 29, 29, 0.24));
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.hud-select {
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 6px;
+  background: var(--cockpit-carbon-800);
+  color: var(--cockpit-text);
+}
+
+.hud-select:focus {
+  outline: none;
+  border-color: var(--cockpit-amber-dim);
+}
+
+.modal-backdrop {
+  background: rgba(3, 4, 5, 0.72);
+}
+
+.modal-card {
+  border: 1px solid var(--cockpit-hairline);
+  border-radius: 12px;
+  background:
+    linear-gradient(155deg, rgba(22, 23, 26, 0.98), rgba(8, 9, 10, 0.98));
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.primary-cta {
+  border: 1px solid rgba(255, 209, 102, 0.65);
+  border-radius: 7px;
+  background: linear-gradient(180deg, #ffc933, #e09d00);
+  color: #100d05;
+  letter-spacing: 0.08em;
+  box-shadow: 0 10px 26px rgba(245, 179, 1, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.primary-cta:hover {
+  background: linear-gradient(180deg, #ffd45c, #f0ab06);
+}
+
+.dock-panel {
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(17, 18, 21, 0.88), rgba(8, 9, 10, 0.9));
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5);
+}
+
+.dock-toggle {
+  border: 1px solid var(--cockpit-hairline);
+  background: var(--cockpit-carbon-800);
+  color: var(--cockpit-amber-bright);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 10.5px;
+}
+
+.top-left-telemetry {
+  border-left: 2px solid var(--cockpit-amber);
+  padding-left: 10px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+
+.weather-indicator-pill {
+  border: 1px solid var(--cockpit-hairline-soft);
+  background: var(--cockpit-carbon-800);
+}
+
+.next-turn-banner,
+.gps-exit-alert,
+.speed-camera-radar,
+.hud-toast {
+  border: 1px solid var(--cockpit-hairline);
+  background: linear-gradient(180deg, rgba(18, 19, 22, 0.93), rgba(8, 9, 10, 0.95));
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.nt-arrow-box,
+.gps-exit-badge {
+  background: rgba(245, 179, 1, 0.14);
+  border: 1px solid var(--cockpit-amber-dim);
+  color: var(--cockpit-amber-bright);
+}
+
+.ai-drawer {
+  border: 1px solid var(--cockpit-hairline);
+  background: linear-gradient(180deg, rgba(16, 17, 20, 0.96), rgba(7, 8, 9, 0.97));
+}
+
+.ai-text-input {
+  border: 1px solid var(--cockpit-hairline-soft);
+  background: var(--cockpit-carbon-800);
+  color: var(--cockpit-text);
+}
+
+.traffic-cam-hud,
+.minimap-drawer {
+  border: 1px solid var(--cockpit-hairline-soft);
+  background: var(--cockpit-carbon-900);
+}
+
+.minimap-chip-btn {
+  border: 1px solid var(--cockpit-hairline);
+  background: var(--cockpit-carbon-800);
+  color: var(--cockpit-amber-bright);
+}
+
+.cockpit-cluster-pod,
+.cockpit-trip-computer,
+.cockpit-radio-panel,
+.cockpit-utility-pod {
+  border-color: var(--cockpit-hairline-soft);
+}
+
+.cockpit-tc-badge,
+.cockpit-radio-freq {
+  color: var(--cockpit-amber-bright);
+}
+
+.cockpit-tc-progress-fill {
+  background: linear-gradient(90deg, #b97f00, var(--cockpit-amber), var(--cockpit-amber-bright));
+}
+
+.pan-planner-card {
+  border: 1px solid var(--cockpit-hairline);
+  border-radius: 10px;
+  background: linear-gradient(160deg, rgba(19, 20, 23, 0.9), rgba(7, 8, 9, 0.92));
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+}
+
+.pan-planner-card > .pan-select-field {
+  flex: 0 0 auto;
+}
+
+.pan-select-field > span {
+  color: var(--cockpit-text-dim);
+  letter-spacing: 0.12em;
+}
+
+.pan-preset-chip,
+.pan-pace-btn {
+  border: 1px solid var(--cockpit-hairline-soft);
+  background: var(--cockpit-carbon-700);
+  color: var(--cockpit-text);
+}
+
+.pan-preset-chip.active,
+.pan-pace-btn.active {
+  border-color: var(--cockpit-amber-dim);
+  background: rgba(245, 179, 1, 0.14);
+  color: var(--cockpit-amber-bright);
+}
+
+.garage-open-cta {
+  border-color: var(--cockpit-amber-dim) !important;
+  color: var(--cockpit-amber-bright);
+}
+
+.title-screen {
+  justify-content: flex-start;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.title-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 179, 1, 0.3) transparent;
+}
+
+.title-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.title-cta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.title-hint {
+  font-size: 12.5px;
+  color: #cbd5e1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+/* --- Garage & Route showroom drawer ------------------------------------ */
+
+.garage-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(3, 4, 5, 0.62);
+  pointer-events: auto;
+}
+
+.garage-panel {
+  width: min(548px, 96vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  color: var(--cockpit-text);
+  background:
+    linear-gradient(160deg, rgba(20, 21, 24, 0.985), rgba(6, 7, 8, 0.995));
+  border-left: 1px solid var(--cockpit-hairline);
+  box-shadow: -28px 0 70px rgba(0, 0, 0, 0.65);
+  animation: garage-slide-in 220ms cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+@keyframes garage-slide-in {
+  from { transform: translateY(6px); opacity: 0.35; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.garage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px 12px;
+  border-bottom: 1px solid var(--cockpit-hairline-soft);
+}
+
+.garage-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--cockpit-amber);
+  text-transform: uppercase;
+}
+
+.garage-title {
+  margin: 3px 0 0;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--cockpit-text);
+}
+
+.garage-title-sep {
+  color: var(--cockpit-amber);
+  font-weight: 400;
+}
+
+.garage-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 6px;
+  background: var(--cockpit-carbon-700);
+  color: var(--cockpit-text-dim);
+  cursor: pointer;
+}
+
+.garage-close:hover {
+  color: var(--cockpit-amber-bright);
+  border-color: var(--cockpit-amber-dim);
+}
+
+.garage-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--cockpit-hairline-soft);
+}
+
+.garage-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 12px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--cockpit-text-dim);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.garage-tab:hover {
+  color: var(--cockpit-text);
+}
+
+.garage-tab.is-active {
+  color: var(--cockpit-amber-bright);
+  border-bottom-color: var(--cockpit-amber);
+}
+
+.garage-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px 18px;
+}
+
+.garage-section[hidden] {
+  display: none;
+}
+
+.garage-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.garage-section-title {
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  color: var(--cockpit-amber);
+}
+
+.garage-section-sub {
+  font-size: 10px;
+  color: var(--cockpit-text-dim);
+}
+
+.garage-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.garage-vehicle-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 9px;
+  background: linear-gradient(165deg, rgba(27, 28, 32, 0.8), rgba(11, 12, 14, 0.86));
+  color: var(--cockpit-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 130ms ease, transform 130ms ease;
+}
+
+.garage-vehicle-card:hover {
+  border-color: var(--cockpit-amber-dim);
+  transform: translateY(-1px);
+}
+
+.garage-vehicle-card.is-selected {
+  border-color: var(--cockpit-amber);
+  box-shadow: inset 0 0 0 1px rgba(245, 179, 1, 0.18), 0 0 22px rgba(245, 179, 1, 0.08);
+}
+
+.garage-vehicle-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.garage-vehicle-icon {
+  display: inline-flex;
+  color: var(--cockpit-amber);
+}
+
+.garage-vehicle-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.garage-vehicle-drive {
+  padding: 1px 5px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 3px;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cockpit-text-dim);
+}
+
+.garage-vehicle-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.garage-vehicle-pwr {
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--cockpit-amber-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.garage-vehicle-pwr-unit {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cockpit-text-dim);
+  text-transform: uppercase;
+}
+
+.garage-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+
+.garage-spec {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 8.5px;
+}
+
+.garage-spec-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--cockpit-text-dim);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.garage-spec-v {
+  color: var(--cockpit-text);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.garage-vehicle-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 12px;
+}
+
+.garage-vehicle-active {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: var(--cockpit-amber);
+}
+
+.garage-vehicle-card.is-selected .garage-vehicle-active {
+  display: inline-flex;
+}
+
+.garage-vehicle-enter {
+  margin-left: auto;
+  display: inline-flex;
+  color: var(--cockpit-text-dim);
+}
+
+.garage-route-selects {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.garage-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--cockpit-text-dim);
+}
+
+.garage-select {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 5px;
+  background: var(--cockpit-carbon-800);
+  color: var(--cockpit-text);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.garage-select:focus {
+  outline: none;
+  border-color: var(--cockpit-amber-dim);
+}
+
+.garage-route-arrow {
+  display: inline-flex;
+  align-items: center;
+  padding-bottom: 8px;
+  color: var(--cockpit-amber);
+}
+
+.garage-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 10px 0;
+}
+
+.garage-preset {
+  padding: 5px 8px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 999px;
+  background: var(--cockpit-carbon-700);
+  color: var(--cockpit-text);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.garage-preset:hover,
+.garage-preset.is-active {
+  border-color: var(--cockpit-amber-dim);
+  background: rgba(245, 179, 1, 0.13);
+  color: var(--cockpit-amber-bright);
+}
+
+.garage-elevation-card {
+  padding: 9px 10px 7px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 9px;
+  background: rgba(9, 10, 12, 0.7);
+}
+
+.garage-elevation-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.garage-elevation-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--cockpit-amber);
+}
+
+.garage-elevation-stats {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--cockpit-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.garage-elevation-svg {
+  display: block;
+  width: 100%;
+  height: 96px;
+}
+
+.garage-route-cities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.garage-city-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 800;
+  color: var(--cockpit-text);
+}
+
+.garage-city-chip em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--cockpit-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.garage-pace-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 10px 0;
+}
+
+.garage-pace-label {
+  margin-right: 4px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--cockpit-text-dim);
+}
+
+.garage-pace {
+  min-width: 38px;
+  padding: 5px 8px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 5px;
+  background: var(--cockpit-carbon-700);
+  color: var(--cockpit-text);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.garage-pace.is-active {
+  border-color: var(--cockpit-amber-dim);
+  background: rgba(245, 179, 1, 0.14);
+  color: var(--cockpit-amber-bright);
+}
+
+.garage-apply {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 209, 102, 0.6);
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(245, 179, 1, 0.9), rgba(196, 138, 0, 0.92));
+  color: #120e04;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.garage-apply:hover {
+  background: linear-gradient(180deg, #ffd45c, #eaa600);
+}
+
+.garage-apply:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: saturate(0.4);
+}
+
+.garage-route-status {
+  min-height: 14px;
+  margin-top: 7px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--cockpit-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.garage-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 18px;
+  border-top: 1px solid var(--cockpit-hairline-soft);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--cockpit-text-dim);
+  text-transform: uppercase;
+}
+
+.garage-foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* --- Motorsport telemetry HUD ------------------------------------------ */
+
+.tm-hud {
+  position: fixed;
+  top: 84px;
+  right: 14px;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 336px;
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid var(--cockpit-hairline);
+  border-radius: 12px;
+  background: linear-gradient(165deg, rgba(13, 14, 16, 0.97), rgba(5, 6, 7, 0.98));
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  pointer-events: auto;
+  font-variant-numeric: tabular-nums;
+  animation: tm-slide-in 200ms cubic-bezier(0.22, 0.8, 0.3, 1);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 179, 1, 0.35) transparent;
+}
+
+@keyframes tm-slide-in {
+  from { transform: translateY(-8px); opacity: 0.2; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.tm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 4px;
+}
+
+.tm-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  color: var(--cockpit-amber);
+}
+
+.tm-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border: 1px solid rgba(94, 234, 212, 0.4);
+  border-radius: 3px;
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  color: var(--cockpit-teal);
+}
+
+.tm-live::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cockpit-teal);
+  animation: tm-blink 1.4s ease-in-out infinite;
+}
+
+@keyframes tm-blink {
+  50% { opacity: 0.25; }
+}
+
+.tm-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--cockpit-hairline-soft);
+  border-radius: 5px;
+  background: var(--cockpit-carbon-700);
+  color: var(--cockpit-text-dim);
+  cursor: pointer;
+}
+
+.tm-close:hover {
+  color: var(--cockpit-amber-bright);
+  border-color: var(--cockpit-amber-dim);
+}
+
+.tm-body {
+  display: grid;
+  gap: 7px;
+}
+
+.tm-card {
+  padding: 8px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 8px;
+  background: rgba(8, 9, 10, 0.88);
+}
+
+.tm-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.13em;
+  color: #cfccc4;
+  text-transform: uppercase;
+}
+
+.tm-card-head > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tm-dim {
+  color: var(--cockpit-text-dim);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.tm-circle-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tm-circle-wrap svg {
+  flex: 0 0 auto;
+}
+
+.tm-g-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tm-g-big {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  color: var(--cockpit-amber-bright);
+}
+
+.tm-g-big strong {
+  font-size: 31px;
+  line-height: 1;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+}
+
+.tm-g-big span {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cockpit-text-dim);
+}
+
+.tm-g-split {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--cockpit-text-dim);
+  white-space: nowrap;
+}
+
+.tm-wheels {
+  display: grid;
+  gap: 5px;
+}
+
+.tm-wheel-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 74px;
+  align-items: center;
+  gap: 6px;
+}
+
+.tm-wheel-corner {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--cockpit-text-dim);
+}
+
+.tm-wheel-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.tm-wheel-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--cockpit-teal);
+  transition: width 100ms linear, background 100ms linear;
+}
+
+.tm-wheel-value {
+  text-align: right;
+  font-size: 8.5px;
+  font-weight: 800;
+  color: var(--cockpit-text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.tm-wheel-row[data-state='sat'] .tm-wheel-value { color: #fca5a5; }
+.tm-wheel-row[data-state='warn'] .tm-wheel-value { color: var(--cockpit-amber-bright); }
+
+.tm-thermal-row {
+  display: flex;
+  gap: 14px;
+  justify-content: space-around;
+}
+
+.tm-gauge {
+  position: relative;
+  width: 68px;
+  height: 68px;
+}
+
+.tm-gauge-read {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+}
+
+.tm-gauge-read strong {
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--cockpit-text);
+}
+
+.tm-gauge-read span {
+  font-size: 7.5px;
+  font-weight: 700;
+  color: var(--cockpit-text-dim);
+}
+
+.tm-gauge-read em {
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 6.8px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: var(--cockpit-text-dim);
+}
+
+.tm-badge {
+  padding: 1px 5px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: 7.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.tm-badge.is-ok { border-color: rgba(94, 234, 212, 0.4); color: var(--cockpit-teal); }
+.tm-badge.is-warn { border-color: rgba(245, 179, 1, 0.45); color: var(--cockpit-amber-bright); }
+.tm-badge.is-hot { border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
+
+.tm-profile svg,
+#tm-profile {
+  display: block;
+  width: 100%;
+  height: 64px;
+}
+
+.tm-profile-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--cockpit-amber-bright);
+}
+
+.tm-ssd-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--cockpit-text);
+}
+
+.tm-ssd-sep {
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cockpit-text-dim);
+}
+
+.tm-ssd-track {
+  height: 3px;
+  margin: 5px 0 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.tm-ssd-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--cockpit-teal);
+  transition: width 120ms linear, background 120ms linear;
+}
+
+.tm-ssd-note {
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--cockpit-text-dim);
+}
+
+.tm-card-ssd.is-alert {
+  border-color: rgba(239, 68, 68, 0.55);
+  animation: tm-alert 1.1s ease-in-out infinite;
+}
+
+.tm-card-ssd.is-alert .tm-ssd-note {
+  color: #fca5a5;
+}
+
+@keyframes tm-alert {
+  50% { box-shadow: inset 0 0 22px rgba(239, 68, 68, 0.14); }
+}
+
+.tm-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 3px 2px 0;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cockpit-text-dim);
+  text-transform: uppercase;
+}
+
+.tm-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+@media (max-width: 720px) {
+  .garage-panel {
+    width: 100vw;
+    border-left: 0;
+  }
+
+  .garage-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tm-hud {
+    top: auto;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 56vh;
+    padding: 8px;
+  }
+
+  .tm-circle-wrap svg {
+    width: 128px;
+    height: 128px;
+  }
+
+  .tm-g-big strong {
+    font-size: 25px;
+  }
+
+  .tm-wheels {
+    gap: 4px;
+  }
+
+  .tm-wheel-row {
+    grid-template-columns: 20px minmax(0, 1fr) 68px;
+  }
+}

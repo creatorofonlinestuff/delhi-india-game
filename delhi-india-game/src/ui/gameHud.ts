@@ -157,6 +157,10 @@ import { renderMathTelemetrySection } from './mathTelemetryInspector';
 import type { AutonomyModeLabel } from '../sim/autoCalibrationMode';
 import { VEHICLE_CATALOG, VEHICLE_IDS, type PlayerVehicleId } from '../sim/vehicleCatalog';
 import type { GeographicRoute } from '../world/geographicRoute';
+import { GarageRouteDrawer } from './garageDrawer';
+import { MotorsportTelemetryHud } from './motorsportTelemetryHud';
+import { iconSvg } from './lucideIcons';
+import { Activity, Car, Gauge } from 'lucide';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type { CameraMode };
@@ -720,6 +724,9 @@ export class GameHud {
   private selectedPanStartId = 'gurugram';
   private selectedPanEndId = 'kasauli';
   private selectedPanMinutes = 7;
+  private garageDrawer!: GarageRouteDrawer;
+  private telemetryHud!: MotorsportTelemetryHud;
+  private telemetryToggleBtn!: HTMLButtonElement;
   private loadedRoadRoute?: { startId: string; endId: string; route: GeographicRoute };
   private roadRouteRequest = 0;
   private routeScrubInput!: HTMLInputElement;
@@ -843,7 +850,7 @@ export class GameHud {
 
       <!-- TITLE SCREEN -->
       <div id="screen-title" class="title-screen">
-        <div style="max-width: 600px; margin-top: 12px;">
+        <div class="title-main" style="max-width: 600px; margin-top: 12px;">
           <svg viewBox="0 0 540 132" width="430" height="106" style="display:block; max-width: 100%; height: auto;" aria-label="NH-Zero Pan-North India Open-Road and Mountain Simulator">
             <defs>
               <linearGradient id="shieldGrad" x1="0" y1="0" x2="0" y2="1">
@@ -911,19 +918,23 @@ export class GameHud {
               <small>© OpenStreetMap contributors · Routing: OSRM · Elevation: Open-Meteo</small>
             </div>
           </div>
+        </div>
 
-          <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 14px;">
+        <div class="title-footer">
+          <div class="title-cta-row">
             <button id="btn-start-drive" data-start="true" class="primary-cta" type="button">
               Start Drive
             </button>
             <button id="btn-continue-saved" class="hud-pill-btn ai-active hidden" type="button" style="padding: 13px 18px; font-size: 13.5px; font-weight: 800;">
               Continue Saved Journey
             </button>
+            <button id="btn-garage-open" class="hud-pill-btn garage-open-cta" type="button" style="padding: 13px 18px; font-size: 13.5px; font-weight: 800;">
+              ${iconSvg(Car, { size: 15 })} Garage &amp; Route
+            </button>
           </div>
-        </div>
-
-        <div style="font-size: 12.5px; color: #cbd5e1; letter-spacing: 0.04em; text-shadow: 0 2px 6px rgba(0,0,0,0.8);">
-          W / S Drive · A / D Steer · M / Tab Plan Hub · L Route Directory · / Cmd · U Elevation · I What-If · J Save · E Explore · V Cam
+          <div class="title-hint">
+            W / S Drive · A / D Steer · M / Tab Plan Hub · L Route Directory · / Cmd · U Elevation · I What-If · J Save · E Explore · V Cam · \` Telemetry · ⇧G Garage
+          </div>
         </div>
       </div>
 
@@ -1203,6 +1214,12 @@ export class GameHud {
           </button>
           <button id="btn-route-stats" class="hud-pill-btn hud-interactive" type="button" aria-label="Open Route Statistics Panel (Z)" tabindex="-1">
             <span>📊 Stats [Z]</span>
+          </button>
+          <button id="btn-telemetry-toggle" class="hud-pill-btn hud-interactive" type="button" aria-label="Toggle Motorsport Telemetry HUD (Backquote)" tabindex="-1">
+            <span>${iconSvg(Activity, { size: 12 })} Telemetry [\`]</span>
+          </button>
+          <button id="btn-garage-dock" class="hud-pill-btn hud-interactive" type="button" aria-label="Open Garage and Route Selector (Shift+G)" tabindex="-1">
+            <span>${iconSvg(Car, { size: 12 })} Garage [⇧G]</span>
           </button>
           <button id="btn-traffic-cam-toggle" class="hud-pill-btn hud-interactive" type="button" aria-label="Toggle Live AI Traffic Simulation Cameras (Q)" tabindex="-1">
             <span>📹 Cams [Q]</span>
@@ -1900,6 +1917,30 @@ export class GameHud {
 
     this.setMinimapExpanded(HUD_FEATURE_FLAGS.minimapExpandedByDefault);
     this.setHudViewMode(this.callbacks.onGetHudViewMode?.() ?? 'driving');
+    this.telemetryToggleBtn = this.root.querySelector('#btn-telemetry-toggle')!;
+    this.telemetryHud = new MotorsportTelemetryHud(this.root);
+    this.garageDrawer = new GarageRouteDrawer({
+      host: this.root,
+      getSelectedVehicle: () =>
+        (this.root.querySelector<HTMLSelectElement>('#select-player-vehicle')?.value as PlayerVehicleId) ?? 'suv',
+      onSelectVehicle: (id) => {
+        const select = this.root.querySelector<HTMLSelectElement>('#select-player-vehicle');
+        if (select) select.value = id;
+        this.callbacks.onSelectVehicle?.(id);
+      },
+      getRouteSelection: () => ({
+        startId: this.selectedPanStartId,
+        endId: this.selectedPanEndId,
+        targetMinutes: this.selectedPanMinutes,
+      }),
+      onApplyRoute: (selection) => {
+        this.selectedPanStartId = selection.startId;
+        this.selectedPanEndId = selection.endId;
+        this.selectedPanMinutes = selection.targetMinutes;
+        this.applySelectedPanRoute(false);
+        void this.loadSelectedRoadRoute();
+      },
+    });
     this.bindEvents();
   }
 
@@ -2261,6 +2302,9 @@ export class GameHud {
       const id = (event.currentTarget as HTMLSelectElement).value as PlayerVehicleId;
       if (VEHICLE_IDS.includes(id)) this.callbacks.onSelectVehicle?.(id);
     });
+    this.root.querySelector('#btn-garage-open')?.addEventListener('click', () => this.garageDrawer.openDrawer('garage'));
+    this.root.querySelector('#btn-garage-dock')?.addEventListener('click', () => this.garageDrawer.openDrawer('route'));
+    this.telemetryToggleBtn?.addEventListener('click', () => this.toggleTelemetry());
     this.root.querySelector('#btn-start-drive')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.callbacks.onStartDrive();
@@ -4589,6 +4633,17 @@ export class GameHud {
     this.setDockCollapsed(!this.dockCollapsed);
   }
 
+  toggleTelemetry(force?: boolean): boolean {
+    const open = this.telemetryHud.toggle(force);
+    this.telemetryToggleBtn?.classList.toggle('active', open);
+    return open;
+  }
+
+  openGarage(tab: 'garage' | 'route' = 'garage'): void {
+    if (this.telemetryHud.isOpen) this.toggleTelemetry(false);
+    this.garageDrawer.openDrawer(tab);
+  }
+
   setAutoCalibrationMode(mode: AutonomyModeLabel | null): void {
     if (!this.autoCalPillEl) return;
     if (!mode) {
@@ -4974,6 +5029,26 @@ export class GameHud {
         : brakeThermal.fadePct > 0
           ? '#fed7aa'
           : '#cbd5e1';
+    }
+
+    if (this.telemetryHud?.isOpen) {
+      const mathState = this.callbacks.onGetMathInspectorState?.() ?? null;
+      const vehicleId =
+        (this.root.querySelector<HTMLSelectElement>('#select-player-vehicle')?.value as PlayerVehicleId) ?? 'suv';
+      const ambientTempC =
+        this.currentWeatherMode === 'live' && this.liveWeatherTempC !== null
+          ? this.liveWeatherTempC
+          : this.currentWeatherMode === 'auto' && this.currentMicroClimate
+            ? this.currentMicroClimate.outsideTempC
+            : THREE.MathUtils.clamp(24 - Math.max(0, player.gps.elevationM - 250) * 0.0055, 12, 29);
+      this.telemetryHud.update({
+        nowMs,
+        player,
+        mathState,
+        ambientTempC,
+        vehicleId,
+        longitudinalAccelMps2: accelMps2,
+      });
     }
 
     // Update 2D Driver Cockpit Overlay if visible

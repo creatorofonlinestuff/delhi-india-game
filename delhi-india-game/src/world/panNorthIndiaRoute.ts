@@ -1,5 +1,10 @@
 ﻿import * as THREE from 'three';
 import { haversineKm } from '../sim/mathModels';
+import {
+  junctionTangentLine,
+  orientJunctionTangent,
+  quinticHermitePoint,
+} from './junctionContinuity';
 import { type GeographicRoute, type GeoPoint, isGeoPoint, GEOGRAPHIC_WORLD_SCALE } from './geographicRoute';
 import type {
   FlyoverCrossing,
@@ -545,6 +550,23 @@ function cityNearestKm(path: PanCity[], cum: number[], km: number): PanCity {
 // ---------------------------------------------------------------------------
 const PAN_EDGE_SPACING_KM = 5;
 const panEdgeCache = new Map<string, [number, number, number][]>();
+const panJunctionTangentCache = new Map<string, [number, number]>();
+
+function panJunctionTangent(city: PanCity): [number, number] {
+  const cached = panJunctionTangentCache.get(city.id);
+  if (cached) return cached;
+  const node: [number, number] = [cityWorldPoint(city)[0], cityWorldPoint(city)[2]];
+  const neighbors: [number, number][] = (CITY_LINKS[city.id] ?? []).map((id) => {
+    const other = CITY_BY_ID.get(id);
+    if (!other) return node;
+    const p = cityWorldPoint(other);
+    return [p[0], p[2]];
+  });
+  const line = junctionTangentLine(node, neighbors);
+  const tangent: [number, number] = [line[0], line[1]];
+  panJunctionTangentCache.set(city.id, tangent);
+  return tangent;
+}
 
 function panEdgeSeed(id: string): number {
   let h = 2166136261;
@@ -567,21 +589,33 @@ function generatePanEdge(a: PanCity, b: PanCity): [number, number, number][] {
   const perpZ = dx / len;
   const seed = panEdgeSeed(a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`);
   const amp = 5 + 140 * Math.min(1, (a.curvature_factor + b.curvature_factor) * 0.5);
+  const p0: [number, number] = [sx, sz];
+  const p1: [number, number] = [ex, ez];
+  const t0 = orientJunctionTangent(panJunctionTangent(a), p0, p1);
+  const t1 = orientJunctionTangent(panJunctionTangent(b), p0, p1);
   const points: [number, number, number][] = [];
   for (let i = 0; i <= count; i++) {
     const f = i / count;
-    const envelope = Math.pow(Math.sin(Math.PI * f), 0.72);
+    const [x, z] = quinticHermitePoint({
+      p0,
+      p1,
+      t0,
+      t1,
+      k0: [0, 0],
+      k1: [0, 0],
+      length: len,
+      u: f,
+    });
+    // C²-safe residual wiggle: sin³ has zero first and second derivatives at both ends.
+    const envelope = Math.pow(Math.sin(Math.PI * f), 3);
     const wiggle =
       envelope *
       amp *
+      0.55 *
       (Math.sin(f * Math.PI * 2 + seed) * 0.55 +
         Math.sin(f * Math.PI * 5.1 + seed * 1.7) * 0.3 +
         Math.cos(f * Math.PI * 9.3 - seed * 0.9) * 0.15);
-    points.push([
-      sx + dx * f + perpX * wiggle,
-      sy + (ey - sy) * f,
-      sz + dz * f + perpZ * wiggle,
-    ]);
+    points.push([x + perpX * wiggle, sy + (ey - sy) * f, z + perpZ * wiggle]);
   }
   return points;
 }

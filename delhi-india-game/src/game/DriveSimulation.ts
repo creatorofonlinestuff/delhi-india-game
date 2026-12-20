@@ -2285,6 +2285,10 @@ export class DriveSimulation extends xb.Script {
       this.cycleCamera();
     } else if (code === 'KeyH') {
       this.hud.toggleDock();
+    } else if (code === 'KeyG' && e.shiftKey) {
+      e.preventDefault();
+      this.exitPointerLockIfActive();
+      this.hud.openGarage('garage');
     } else if (code === 'KeyG') {
       this.hud.toggleAiDrawer();
     } else if ((code === 'KeyM' && !e.shiftKey) || code === 'Tab') {
@@ -2378,6 +2382,9 @@ export class DriveSimulation extends xb.Script {
     } else if (code === 'KeyZ') {
       e.preventDefault();
       this.hud.toggleRouteStatsModal();
+    } else if (code === 'Backquote') {
+      e.preventDefault();
+      this.hud.toggleTelemetry();
     } else if (code === 'Period') {
       e.preventDefault();
       this.toggleAutopilot();
