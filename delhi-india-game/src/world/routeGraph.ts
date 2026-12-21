@@ -14,6 +14,7 @@ import {
   sampleBakedTerrainHeightM,
   samplePanTerrainHeightM,
 } from './terrainBake';
+import { bishopFrames, getRoadCorridorClearance } from './bishopRoadMesh';
 import {
   getPanRouteCityPath,
   interpolatePanRouteAtU,
@@ -158,6 +159,57 @@ export interface SampledPoint {
   s: number;
   t: number;
   kappa: number;
+}
+
+/**
+ * Replaces the naive `cross(tangent, worldUp)` cross-section with
+ * rotation-minimising Bishop frames driven by the sampled Menger curvature.
+ * This is the live-world road frame: the normal cannot flip 180° at an
+ * inflection, and the frame carries the clothoid superelevation for the
+ * segment's design speed.
+ */
+export function applyBishopRoadFrames(samples: SampledPoint[], designSpeedKmh = 70): void {
+  if (samples.length === 0) return;
+  const centerline = samples.map((sample) => ({
+    x: sample.position.x,
+    y: sample.position.y,
+    z: sample.position.z,
+  }));
+  const frames = bishopFrames(
+    centerline,
+    samples.map((sample) => sample.kappa),
+    { designSpeedKmh }
+  );
+  for (let i = 0; i < samples.length; i++) {
+    const frame = frames[i];
+    if (!frame) continue;
+    samples[i].right.set(frame.right.x, frame.right.y, frame.right.z).normalize();
+  }
+}
+
+/**
+ * Signed corridor clearance (metres) at a world XZ point for one sampled road:
+ * positive on the carriageway/shoulder, negative in the cliff face. Terrain
+ * chunks use this to carve the road bed instead of clipping through it.
+ *
+ * Note: `bishopRoadMesh.getRoadCorridorClearance` is signed the other way for
+ * historical reasons (negative inside the corridor). This wrapper normalises
+ * to the gameplay convention used by the terrain carve and the HUD.
+ */
+export function segmentCorridorClearance(
+  samples: readonly SampledPoint[],
+  x: number,
+  z: number,
+  carriagewayHalfWidthM = 5.5,
+  shoulderM = 1.5
+): number {
+  if (samples.length === 0) return Number.POSITIVE_INFINITY;
+  const centerline = samples.map((sample) => ({
+    x: sample.position.x,
+    y: sample.position.y,
+    z: sample.position.z,
+  }));
+  return -getRoadCorridorClearance(x, z, centerline, carriagewayHalfWidthM + shoulderM);
 }
 
 export interface RoadSegmentRuntime extends RoadSegmentDef {
@@ -3065,6 +3117,10 @@ export class RouteNetwork {
         { x: samples[i + 1].position.x, z: samples[i + 1].position.z }
       );
     }
+
+    // Live-world cross-section: rotation-minimising Bishop frames (never the
+    // raw cross(tangent, up), which flips at inflections) with clothoid bank.
+    applyBishopRoadFrames(samples, def.speedLimitKmh);
 
     // True WGS-84 Vincenty ellipsoid geodesic & 3D surface elevation distance
     const surfaceMetrics = compute3dSurfaceDistanceM(
