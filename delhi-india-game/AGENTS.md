@@ -25,6 +25,10 @@
 - `src/world/junctionContinuity.ts` — C² quintic-Hermite junction frames and clothoid curvature ramps for the Pan-North mesh.
 - `src/audio/soundEngine.ts` — Procedural Web Audio engine, spatial biome ambience, rain/mist/wind crossfades, and FM radio.
 
+## Module Blueprints
+- Repository-level, code-complete design docs live in [`../docs/modules/`](../docs/modules/README.md): Bishop corridors, terrain/GLSL, PID governor, HJB/LWR, TDCH/POMDP/Morse and offline sync/HUD. Read the matching blueprint before changing a subsystem.
+- Shared vector primitives live in `src/lib/math/vec3.ts`; graphics modules must not import each other for basic math.
+
 ## HUD Shortcuts
 - `` ` `` toggles the Motorsport Telemetry HUD; `⇧G` opens the Garage & Route showroom drawer.
 

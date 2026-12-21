@@ -16,7 +16,7 @@
  */
 
 import * as THREE from 'three';
-import { addV3, dotV3, lengthV3, normalizeV3, scaleV3, v3, type Vec3 } from './bishopRoadMesh';
+import { addV3, dotV3, lengthV3, normalizeV3, scaleV3, v3, type Vec3 } from '../lib/math/vec3';
 
 export const EARTH_RADIUS_M = 6_371_000;
 export const ATMOSPHERE_TOP_M = 80_000;
