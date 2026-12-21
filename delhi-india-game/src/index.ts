@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import * as xb from 'xrblocks';
 import { DRIVE_PACING_CONFIG } from './config';
-import { DriveSimulation } from './game/DriveSimulation';
 import { installGlobalRecovery } from './lib/errorRecovery';
 import './ui/expeditionHud.css';
 
@@ -107,6 +106,9 @@ async function main() {
   options.camera.far = isSoftwareGl ? 920 : 2600;
   options.setAppTitle(`NCR to Kasauli — ${DRIVE_PACING_CONFIG.targetDurationShortLabel} Highway Drive`);
 
+  // Lazy: the drive world is a multi-megabyte module. Importing it after the
+  // loader has painted keeps the initial document responsive on slow GPUs.
+  const { DriveSimulation } = await import('./game/DriveSimulation');
   xb.add(new DriveSimulation(isSoftwareGl));
   await xb.init(options);
   dismissAppLoader();
@@ -116,11 +118,46 @@ async function main() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  void main().catch((err: unknown) => {
-    console.error(err);
-    showAppLoaderError(
-      `Failed to start the drive: ${err instanceof Error ? err.message : String(err)}`
-    );
-  });
-});
+/**
+ * Boot is deliberately deferred past the first paint.
+ *
+ * `DriveSimulation` builds the whole North-India world synchronously and
+ * `xb.init` compiles shaders, which can occupy the main thread for a long time
+ * on software WebGL. Running that inside the DOMContentLoaded listener keeps
+ * the browser from acknowledging the event, so headless automation (and slow
+ * phones) appear to hang on the loader. Scheduling it after a frame lets the
+ * loader paint and lets `domcontentloaded` resolve immediately.
+ */
+function scheduleBoot(): void {
+  const run = () => {
+    void main().catch((err: unknown) => {
+      console.error(err);
+      showAppLoaderError(
+        `Failed to start the drive: ${err instanceof Error ? err.message : String(err)}`
+      );
+    });
+  };
+  const hasCanvasSupport = (() => {
+    try {
+      const canvas = document.createElement('canvas');
+      return Boolean(canvas.getContext('webgl2') ?? canvas.getContext('webgl'));
+    } catch {
+      return false;
+    }
+  })();
+  if (!hasCanvasSupport) {
+    showAppLoaderError('WebGL is unavailable in this browser. Enable hardware acceleration and reload.');
+    return;
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => window.setTimeout(run, 0));
+  } else {
+    window.setTimeout(run, 0);
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', scheduleBoot, { once: true });
+} else {
+  scheduleBoot();
+}

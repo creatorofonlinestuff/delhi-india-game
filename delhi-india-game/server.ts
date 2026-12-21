@@ -1,7 +1,7 @@
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import path from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, Modality } from '@google/genai';
@@ -817,8 +817,17 @@ export class ErrorOverlay extends HTMLElement {}
     const distCandidates = [path.join(process.cwd(), 'dist'), path.join(__dirname, 'dist')];
     const distDir = distCandidates.find((p) => existsSync(p)) ?? distCandidates[1];
     app.use(express.static(distDir));
+    // Serve the SPA shell from memory. `res.sendFile` streams the file without a
+    // deterministic end on some Chromium/Express-5 combinations, which leaves the
+    // document stuck before DOMContentLoaded (the loader never clears).
+    const indexPath = path.join(distDir, 'index.html');
+    const indexHtml = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : '';
     app.get('*all', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (!indexHtml) {
+        res.status(404).type('text/plain').send('Build not found. Run npm run build.');
+        return;
+      }
+      res.status(200).type('html').send(indexHtml);
     });
   }
 
