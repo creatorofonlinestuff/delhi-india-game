@@ -62,6 +62,7 @@ import {
   CustomPanRoutePlan,
 } from '../world/panNorthIndiaRoute';
 import type { GeographicRoute } from '../world/geographicRoute';
+import { resolveUnifiedPanRoute } from '../world/unifiedRouteMap';
 import {
   hasExplicitTeleportIntent,
   resolveTeleportTarget,
@@ -366,6 +367,8 @@ export class DriveSimulation extends xb.Script {
   private activePanStartId = 'gurugram';
   private activePanEndId = 'kasauli';
   private activePanMinutes = 7;
+  /** Pan plan resolved onto the one detailed world (null when off-corridor). */
+  private activeUnifiedPlan: CustomPanRoutePlan | null = null;
 
   private config: VehicleConfig = {
     speedLimitEnforced: true,
@@ -846,7 +849,7 @@ export class DriveSimulation extends xb.Script {
         endId: this.activePanEndId,
         targetMinutes: this.activePanMinutes,
         isCustom: this.network.isCustomPanRoute,
-        plan: this.network.customPanPlan,
+        plan: this.network.customPanPlan ?? this.activeUnifiedPlan,
       }),
       onScrubRouteProgress: (u01) => this.scrubRouteProgress(u01),
     });
@@ -1349,7 +1352,7 @@ export class DriveSimulation extends xb.Script {
           endId: this.activePanEndId,
           targetMinutes: this.activePanMinutes,
           isCustom: this.network.isCustomPanRoute,
-          plan: this.network.customPanPlan,
+          plan: this.network.customPanPlan ?? this.activeUnifiedPlan,
         }),
       };
     }
@@ -1633,7 +1636,7 @@ export class DriveSimulation extends xb.Script {
 
   private async askAiCopilot(question?: string): Promise<AiCopilotReply> {
     const seg = this.network.getSegment(this.playerState.segmentId);
-    const routePlan = this.network.customPanPlan;
+    const routePlan = this.network.customPanPlan ?? this.activeUnifiedPlan;
     const destination = SELECTABLE_DESTINATIONS.find((item) => item.id === this.config.destinationId);
     const totalRouteKm = routePlan?.roadKm ?? destination?.targetKm ?? this.network.segmentList.reduce((sum, item) => sum + item.realKm, 0);
     const resp = await fetch('/api/ai/copilot', {
@@ -2022,7 +2025,14 @@ export class DriveSimulation extends xb.Script {
   /** Query-gated demo hooks (?tripDebug=1) used by the visual audit only. */
   private installTripDebugHooks(): void {
     (
-      globalThis as unknown as { __tripDebug?: Record<string, () => void> }
+      globalThis as unknown as {
+        __tripDebug?: {
+          forceCurfew(): void;
+          completePostcard(): void;
+          setPanRoute(startId: string, endId: string): void;
+          routeInfo(): Record<string, unknown>;
+        };
+      }
     ).__tripDebug = {
       forceCurfew: () => {
         this.tripClock = { ...this.tripClock, elapsedGameHours: 12.05 };
@@ -2034,6 +2044,25 @@ export class DriveSimulation extends xb.Script {
         this.playerState.s = this.homeState.config.drivewayS;
         this.playerState.speedKmh = 0;
       },
+      setPanRoute: (startId: string, endId: string) => {
+        this.setActivePanRoute(startId, endId, 7, false);
+      },
+      routeInfo: () => ({
+        segmentId: this.playerState.segmentId,
+        segmentCount: this.network.segmentList.length,
+        isCustom: this.network.isCustomPanRoute,
+        destinationId: this.config.destinationId,
+        unified: this.activeUnifiedPlan
+          ? {
+              start: this.activeUnifiedPlan.start.id,
+              end: this.activeUnifiedPlan.end.id,
+              km: this.activeUnifiedPlan.roadKm,
+              firstSegment: this.activeUnifiedPlan.segments[0]?.id,
+              lastSegment: this.activeUnifiedPlan.segments[this.activeUnifiedPlan.segments.length - 1]?.id,
+              segmentIds: this.activeUnifiedPlan.segments.map((s) => s.id),
+            }
+          : null,
+      }),
     };
   }
 
@@ -3382,7 +3411,10 @@ export class DriveSimulation extends xb.Script {
     }
     this.syncPlayerMesh();
     this.hud.setPhase('playing', this.playerState);
-    if (this.network.isCustomPanRoute && this.network.customPanPlan) {
+    if (this.activeUnifiedPlan) {
+      const p = this.activeUnifiedPlan;
+      this.hud.showToast(`Start: ${p.start.name} → ${p.end.name} (${p.roadKm} km)`);
+    } else if (this.network.isCustomPanRoute && this.network.customPanPlan) {
       const p = this.network.customPanPlan;
       this.hud.showToast(`Start: ${p.start.name} → ${p.end.name} (${p.roadKm} km)`);
     } else {
@@ -5466,6 +5498,11 @@ export class DriveSimulation extends xb.Script {
   }
 
   private solveAStarCorridor(priority: RoutePriorityPreset): AStarResult | null {
+    if (this.activeUnifiedPlan && this.activeUnifiedPlan.segments.length > 1) {
+      const first = this.activeUnifiedPlan.segments[0].id;
+      const last = this.activeUnifiedPlan.segments[this.activeUnifiedPlan.segments.length - 1].id;
+      return this.network.solveAStarCorridorRoute(first, last, priority);
+    }
     if (this.network.isCustomPanRoute) {
       const startSeg = this.network.segments.has(this.playerState.segmentId)
         ? this.playerState.segmentId
@@ -5501,6 +5538,40 @@ export class DriveSimulation extends xb.Script {
     this.activePanStartId = plan.start.id;
     this.activePanEndId = plan.end.id;
     this.activePanMinutes = plan.targetMinutes;
+
+    // One-map path: both cities live in the detailed world, so keep the
+    // existing RouteNetwork and drive its canonical segment path instead of
+    // disposing the world and building a separate four-leg map.
+    const unified = resolveUnifiedPanRoute(plan, this.network);
+    if (unified) {
+      const wasTitle = this.phase === 'title';
+      this.activeUnifiedPlan = unified.plan;
+      this.network.setActivePanPlan(null);
+      this.network.setActiveUnifiedPlan(unified.plan);
+      if (unified.destinationId) this.config.destinationId = unified.destinationId;
+      this.jumpToLandmark(unified.startSegmentId, 0.02, 0);
+      if (wasTitle && !autoStart) {
+        this.phase = 'title';
+        this.hud.setPhase('title', this.playerState);
+        this.positionTitleCamera(0);
+      } else if (autoStart) {
+        this.startDrive(false);
+      }
+      this.hud.setRouteNetwork(this.network);
+      this.hud.syncControls(
+        this.trafficStates.length,
+        this.config,
+        this.cameraMode,
+        this.sound.isMuted
+      );
+      this.hud.showToast(
+        `One map · ${plan.start.name} → ${plan.end.name} (${unified.corridorKm.toFixed(0)} km shared corridor)`
+      );
+      this.renderImmediateFrame();
+      return unified.plan;
+    }
+    this.activeUnifiedPlan = null;
+    this.network.setActiveUnifiedPlan(null);
 
     this.handleClearInputs();
     this.resetAutoCalibration();
@@ -5585,6 +5656,27 @@ export class DriveSimulation extends xb.Script {
 
   private scrubRouteProgress(u01: number): void {
     const u = THREE.MathUtils.clamp(u01, 0, 0.99);
+    if (this.activeUnifiedPlan && this.activeUnifiedPlan.segments.length > 0) {
+      const segments = this.activeUnifiedPlan.segments;
+      const totalKm = segments.reduce((sum, seg) => sum + seg.realKm, 0);
+      const targetKm = u * totalKm;
+      let cumulativeKm = 0;
+      for (const seg of segments) {
+        if (cumulativeKm + seg.realKm >= targetKm) {
+          const localT = THREE.MathUtils.clamp(
+            (targetKm - cumulativeKm) / Math.max(0.1, seg.realKm),
+            0.01,
+            0.98
+          );
+          this.jumpToLandmark(seg.id, localT, Number(targetKm.toFixed(1)));
+          return;
+        }
+        cumulativeKm += seg.realKm;
+      }
+      const last = segments[segments.length - 1];
+      this.jumpToLandmark(last.id, 0.98, Number(totalKm.toFixed(1)));
+      return;
+    }
     if (this.network.isCustomPanRoute && this.network.customPanPlan) {
       const legs: Array<[string, number, number]> = [
         ['pan_leg_1', 0, 0.25],

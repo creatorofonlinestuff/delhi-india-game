@@ -3001,7 +3001,8 @@ export function buildCorridorDirectory(): CorridorDirectoryEntry[] {
 export class RouteNetwork {
   readonly segments = new Map<string, RoadSegmentRuntime>();
   readonly segmentList: RoadSegmentRuntime[] = [];
-  readonly customPanPlan: CustomPanRoutePlan | null;
+  private _customPanPlan: CustomPanRoutePlan | null;
+  private _unifiedPanPlan: CustomPanRoutePlan | null = null;
   readonly startSegmentId: string;
   readonly startPosition: THREE.Vector3;
   readonly spawnPosition: THREE.Vector3;
@@ -3012,76 +3013,91 @@ export class RouteNetwork {
         !customPanPlan.isCanonicalGurugramKasauli &&
         customPanPlan.segments.length > 0
     );
-    this.customPanPlan = customPanPlan ?? null;
+    this._customPanPlan = customPanPlan ?? null;
     const sourceDefs = useCustomSegments ? customPanPlan!.segments : RAW_SEGMENTS;
     this.startSegmentId = sourceDefs[0].id;
 
     for (const def of sourceDefs) {
-      const vecs = def.points.map(([x, y, z]) => new THREE.Vector3(x, y, z));
-      const curve = new THREE.CatmullRomCurve3(vecs, false, 'catmullrom', 0.45);
-      if (vecs.length > 100) curve.arcLengthDivisions = vecs.length * 2;
-      const worldLength = curve.getLength();
-      const sampleCount = Math.max(48, Math.ceil(worldLength / 10));
-      const samples: SampledPoint[] = [];
-      const up = new THREE.Vector3(0, 1, 0);
-
-      for (let i = 0; i <= sampleCount; i++) {
-        const t = i / sampleCount;
-        const position = curve.getPointAt(t);
-        const tangent = curve.getTangentAt(t).normalize();
-        const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
-        samples.push({
-          position,
-          tangent,
-          right,
-          s: t * worldLength,
-          t,
-          kappa: 0,
-        });
-      }
-
-      // Compute Menger signed curvature along Catmull-Rom samples
-      for (let i = 1; i < samples.length - 1; i++) {
-        samples[i].kappa = computeSignedCurvature2D(
-          { x: samples[i - 1].position.x, z: samples[i - 1].position.z },
-          { x: samples[i].position.x, z: samples[i].position.z },
-          { x: samples[i + 1].position.x, z: samples[i + 1].position.z }
-        );
-      }
-
-      // True WGS-84 Vincenty ellipsoid geodesic & 3D surface elevation distance
-      const surfaceMetrics = compute3dSurfaceDistanceM(
-        { lat: def.gpsStart[0], lon: def.gpsStart[1], elevationM: def.elevStartM },
-        { lat: def.gpsEnd[0], lon: def.gpsEnd[1], elevationM: def.elevEndM },
-        true
-      );
-      const aerialKm = Number(
-        vincentyKm(def.gpsStart[0], def.gpsStart[1], def.gpsEnd[0], def.gpsEnd[1]).toFixed(2)
-      );
-      const surfaceKm = Number((surfaceMetrics.surfaceM / 1000).toFixed(2));
-      const avgGradientPct = Number(
-        (((def.elevEndM - def.elevStartM) / Math.max(100, def.realKm * 1000)) * 100).toFixed(2)
-      );
-
-      const runtime: RoadSegmentRuntime = {
-        ...def,
-        curve,
-        worldLength,
-        samples,
-        aerialKm,
-        surfaceKm,
-        avgGradientPct,
-        prevOptions: [],
-      };
+      const runtime = this.createSegmentRuntime(def);
       this.segments.set(def.id, runtime);
       this.segmentList.push(runtime);
     }
 
     // Build automatic southbound return adjacency (prevOptions) for full round-trip driving
-    const canonicalSet = new Set(
-      useCustomSegments ? sourceDefs.map((s) => s.id) : CANONICAL_PATH_IDS
+    this.rebuildReturnAdjacency(
+      new Set(useCustomSegments ? sourceDefs.map((s) => s.id) : CANONICAL_PATH_IDS)
     );
+
+    const startSeg = this.segments.get(this.startSegmentId)!;
+    this.startPosition = startSeg.samples[0].position.clone();
+    this.spawnPosition = this.sampleAtS(this.startSegmentId, SPAWN_S_METERS).position.clone();
+  }
+
+  private createSegmentRuntime(def: RoadSegmentDef): RoadSegmentRuntime {
+    const vecs = def.points.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    const curve = new THREE.CatmullRomCurve3(vecs, false, 'catmullrom', 0.45);
+    if (vecs.length > 100) curve.arcLengthDivisions = vecs.length * 2;
+    const worldLength = curve.getLength();
+    const sampleCount = Math.max(48, Math.ceil(worldLength / 10));
+    const samples: SampledPoint[] = [];
+    const up = new THREE.Vector3(0, 1, 0);
+
+    for (let i = 0; i <= sampleCount; i++) {
+      const t = i / sampleCount;
+      const position = curve.getPointAt(t);
+      const tangent = curve.getTangentAt(t).normalize();
+      const right = new THREE.Vector3().crossVectors(tangent, up).normalize();
+      samples.push({
+        position,
+        tangent,
+        right,
+        s: t * worldLength,
+        t,
+        kappa: 0,
+      });
+    }
+
+    // Compute Menger signed curvature along Catmull-Rom samples
+    for (let i = 1; i < samples.length - 1; i++) {
+      samples[i].kappa = computeSignedCurvature2D(
+        { x: samples[i - 1].position.x, z: samples[i - 1].position.z },
+        { x: samples[i].position.x, z: samples[i].position.z },
+        { x: samples[i + 1].position.x, z: samples[i + 1].position.z }
+      );
+    }
+
+    // True WGS-84 Vincenty ellipsoid geodesic & 3D surface elevation distance
+    const surfaceMetrics = compute3dSurfaceDistanceM(
+      { lat: def.gpsStart[0], lon: def.gpsStart[1], elevationM: def.elevStartM },
+      { lat: def.gpsEnd[0], lon: def.gpsEnd[1], elevationM: def.elevEndM },
+      true
+    );
+    const aerialKm = Number(
+      vincentyKm(def.gpsStart[0], def.gpsStart[1], def.gpsEnd[0], def.gpsEnd[1]).toFixed(2)
+    );
+    const surfaceKm = Number((surfaceMetrics.surfaceM / 1000).toFixed(2));
+    const avgGradientPct = Number(
+      (((def.elevEndM - def.elevStartM) / Math.max(100, def.realKm * 1000)) * 100).toFixed(2)
+    );
+
+    return {
+      ...def,
+      curve,
+      worldLength,
+      samples,
+      aerialKm,
+      surfaceKm,
+      avgGradientPct,
+      prevOptions: [],
+    };
+  }
+
+  /** Rebuilds reverse-direction junction options from every segment's nextOptions. */
+  private rebuildReturnAdjacency(canonicalIds: ReadonlySet<string>): void {
     const upVec = new THREE.Vector3(0, 1, 0);
+    for (const seg of this.segmentList) {
+      seg.prevOptions = [];
+    }
     for (const seg of this.segmentList) {
       const incoming = this.segmentList.filter((other) =>
         other.nextOptions.some((o) => o.targetSegmentId === seg.id)
@@ -3103,17 +3119,72 @@ export class RouteNetwork {
           targetSegmentId: other.id,
           direction,
           label: `Return: ${other.name}`,
-          recommended: canonicalSet.has(other.id),
+          recommended: canonicalIds.has(other.id),
         };
       });
       if (!seg.prevOptions.some((o) => o.recommended) && seg.prevOptions.length > 0) {
         seg.prevOptions[0].recommended = true;
       }
     }
+  }
 
-    const startSeg = this.segments.get(this.startSegmentId)!;
-    this.startPosition = startSeg.samples[0].position.clone();
-    this.spawnPosition = this.sampleAtS(this.startSegmentId, SPAWN_S_METERS).position.clone();
+  /**
+   * Appends new corridors to the persistent world. Existing segments are never
+   * removed, so every drive request accumulates in one map instead of swapping
+   * maps. Returns the ids that were actually added.
+   */
+  appendSegments(defs: readonly RoadSegmentDef[]): string[] {
+    const added: string[] = [];
+    for (const def of defs) {
+      if (this.segments.has(def.id)) continue;
+      const runtime = this.createSegmentRuntime(def);
+      this.segments.set(def.id, runtime);
+      this.segmentList.push(runtime);
+      added.push(def.id);
+    }
+    if (added.length > 0) {
+      this.rebuildReturnAdjacency(new Set(this.segmentList.map((seg) => seg.id)));
+    }
+    return added;
+  }
+
+  /** Points the plan/HUD at a route without rebuilding the world's segments. */
+  setActivePanPlan(plan: CustomPanRoutePlan | null): void {
+    this._customPanPlan = plan;
+  }
+
+  /** A plan resolved onto this network's canonical segments (no world rebuild). */
+  setActiveUnifiedPlan(plan: CustomPanRoutePlan | null): void {
+    this._unifiedPanPlan = plan;
+  }
+
+  get customPanPlan(): CustomPanRoutePlan | null {
+    return this._customPanPlan;
+  }
+
+  get unifiedPanPlan(): CustomPanRoutePlan | null {
+    return this._unifiedPanPlan;
+  }
+
+  private get activeRoutePlan(): CustomPanRoutePlan | null {
+    return this._customPanPlan ?? this._unifiedPanPlan;
+  }
+
+  /** Fractional progress along a plan's segment list, weighted by real km. */
+  private planProgressAt(plan: CustomPanRoutePlan, segmentId: string, t: number): number {
+    const total = plan.segments.reduce((sum, seg) => sum + Math.max(1e-6, seg.realKm), 0);
+    let cumulative = 0;
+    for (const seg of plan.segments) {
+      if (seg.id === segmentId) {
+        return THREE.MathUtils.clamp(
+          (cumulative + seg.realKm * THREE.MathUtils.clamp(t, 0, 1)) / Math.max(1e-6, total),
+          0,
+          1
+        );
+      }
+      cumulative += seg.realKm;
+    }
+    return THREE.MathUtils.clamp(computeRouteCumulativeKm(segmentId, t) / 397.5, 0, 1);
   }
 
   get isCustomPanRoute(): boolean {
@@ -3139,6 +3210,9 @@ export class RouteNetwork {
         );
       }
     }
+    if (this._unifiedPanPlan) {
+      return this.planProgressAt(this._unifiedPanPlan, segmentId, clampedT);
+    }
     return THREE.MathUtils.clamp(
       computeRouteCumulativeKm(segmentId, clampedT) / 397.5,
       0,
@@ -3148,6 +3222,13 @@ export class RouteNetwork {
 
   /** Destination served by the current custom-pan segment (Y-ramp switches the active destination). */
   getPanDestination(segmentId: string): PanCity | null {
+    if (this._unifiedPanPlan) {
+      const plan = this._unifiedPanPlan;
+      if (plan.alternateEnd && segmentId === plan.segments[plan.segments.length - 1]?.id) {
+        return plan.alternateEnd;
+      }
+      return plan.end;
+    }
     if (!this.isCustomPanRoute || !this.customPanPlan) return null;
     if (segmentId === 'pan_leg_4_alt' && this.customPanPlan.alternateEnd) {
       return this.customPanPlan.alternateEnd;
@@ -3157,6 +3238,10 @@ export class RouteNetwork {
 
   /** Remaining road distance (km) along the active custom-pan spline to its served destination. */
   getPanRemainingKm(segmentId: string, t: number): number | null {
+    if (this._unifiedPanPlan) {
+      const plan = this._unifiedPanPlan;
+      return Math.max(0, plan.roadKm * (1 - this.planProgressAt(plan, segmentId, t)));
+    }
     if (!this.isCustomPanRoute || !this.customPanPlan) return null;
     const plan = this.customPanPlan;
     const clampedT = THREE.MathUtils.clamp(t, 0, 1);
@@ -3169,8 +3254,8 @@ export class RouteNetwork {
   }
 
   getPanSampleAt(segmentId: string, t: number): PanInterpolatedSample | null {
-    if (!this.isCustomPanRoute || !this.customPanPlan) return null;
-    const plan = this.customPanPlan;
+    const plan = this.activeRoutePlan;
+    if (!plan) return null;
     if (segmentId === 'pan_leg_4_alt' && plan.alternateFrom && plan.alternateEnd) {
       return interpolatePanRouteAtU(plan.alternateFrom, plan.alternateEnd, t);
     }
