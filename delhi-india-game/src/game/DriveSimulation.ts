@@ -42,6 +42,8 @@ import {
   WeatherMode,
 } from '../sim/vehiclePhysics';
 import { AiCopilotReply, GameHud, GamePhase } from '../ui/gameHud';
+import { ExpeditionCommandHud, headingDegFromDirection } from '../ui/expeditionHud';
+import { ExpeditionStore } from '../lib/sync/expeditionStore';
 import { createPlayerCockpit, PlayerCockpit, updatePlayerCockpit } from '../world/cockpit';
 import { buildWorldEnvironment, WorldEnvironment } from '../world/environment';
 import { MaterialLibrary, setupEnvironmentAndMaterials } from '../world/materials';
@@ -394,6 +396,7 @@ export class DriveSimulation extends xb.Script {
   private cameraWarnedIds = new Set<string>();
   private gameplayStore = new ResilientStore({ namespace: 'ncr_gameplay', schemaVersion: 1 });
   private journeyStorage = createResilientJourneyStorage();
+  private expeditionHud: ExpeditionCommandHud | null = null;
   private lastAnalyticsCollisionMs = -10000;
   private totalCollisionCount = 0;
   private drivingClashes: Array<{ kind: string; severity: number }> = [];
@@ -4337,7 +4340,60 @@ export class DriveSimulation extends xb.Script {
       this.updateFollowCamera(rawDt);
     }
     this.updateWorldProgressAndAutosave(nowMs);
+    this.syncExpeditionHud(nowMs);
     this.hud.updateLiveHud(nowMs, this.playerState, this.trafficStates);
+  }
+
+  /**
+   * Lazily mounts the Expedition Command HUD (Pareto planner, GNC/atmosphere,
+   * traffic, POMDP scouting and summit stages) and feeds it live GNC telemetry.
+   * The scenario is computed in the background on first mount, so this adds no
+   * per-frame engine cost.
+   */
+  private syncExpeditionHud(nowMs: number): void {
+    if (!this.expeditionHud) {
+      const host = document.getElementById('game-ui') ?? document.body;
+      const segment = this.network.getSegment(this.playerState.segmentId);
+      const samples = segment?.samples ?? [];
+      const elevationSamplesM = samples.map((sample) => sample.position.y);
+      const spacingM =
+        samples.length > 1 ? Math.max(20, segment!.worldLength / (samples.length - 1)) : 120;
+      this.expeditionHud = new ExpeditionCommandHud(host, {
+        seed: 2026,
+        altitudeM: this.playerState.gps.elevationM,
+        elevationSamplesM,
+        spacingM,
+        weatherMode: this.config.weatherMode,
+        timeOfDayHours: this.playerState.timeOfDayHours,
+        store: new ExpeditionStore({
+          namespace: 'ncr_expedition',
+          replicaId: `drive-${Math.random().toString(36).slice(2, 8)}`,
+        }),
+      });
+    }
+    const sample = this.network.sampleAtS(this.playerState.segmentId, this.playerState.s);
+    const speedMs = Math.abs(this.playerState.speedKmh) / 3.6;
+    const kappa = Math.abs(sample?.kappa ?? 0);
+    const quaternion = this.playerState.worldQuaternion;
+    const yaw = Math.atan2(
+      2 * (quaternion.w * quaternion.y + quaternion.x * quaternion.z),
+      1 - 2 * (quaternion.y * quaternion.y + quaternion.z * quaternion.z)
+    );
+    const headingDeg =
+      Math.abs(this.playerState.speedKmh) > 2
+        ? headingDegFromDirection(this.playerState.velocityVec.x, this.playerState.velocityVec.z)
+        : ((-yaw * 180) / Math.PI + 360) % 360;
+    this.expeditionHud.update(
+      {
+        speedKmh: this.playerState.speedKmh,
+        altitudeM: this.playerState.gps.elevationM,
+        headingDeg,
+        gradePct: this.playerState.gradientPct,
+        brakeTempC: this.playerState.brakeTempC,
+        lateralG: (speedMs * speedMs * kappa) / 9.81,
+      },
+      nowMs
+    );
   }
 
   private resolveCurrentTrafficCameraPose(): TrafficCameraPose {

@@ -3,6 +3,7 @@ import * as xb from 'xrblocks';
 import { DRIVE_PACING_CONFIG } from './config';
 import { DriveSimulation } from './game/DriveSimulation';
 import { installGlobalRecovery } from './lib/errorRecovery';
+import './ui/expeditionHud.css';
 
 installGlobalRecovery();
 
