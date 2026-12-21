@@ -478,12 +478,39 @@ function orientOnRoad(
   obj.lookAt(lookTarget);
 }
 
+/**
+ * Tier-scaled build budgets from the adaptive governor. Defaults reproduce the
+ * pre-governor geometry exactly.
+ */
+export interface EnvironmentQuality {
+  /** Multiplier for terrain mesh subdivisions (0.2–1). */
+  terrainDetail: number;
+  /** Multiplier for rain/mist/splash particles (0.1–1). */
+  particleScale: number;
+  /** Multiplier for instanced foliage counts (0.1–1). */
+  foliageDensity: number;
+  /** Absolute rain streak budget for this tier. */
+  rainParticles: number;
+}
+
+export const DEFAULT_ENVIRONMENT_QUALITY: EnvironmentQuality = {
+  terrainDetail: 1,
+  particleScale: 1,
+  foliageDensity: 1,
+  rainParticles: 1800,
+};
+
 export function buildWorldEnvironment(
   scene: THREE.Scene,
   network: RouteNetwork,
   mats: MaterialLibrary,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  quality: EnvironmentQuality = DEFAULT_ENVIRONMENT_QUALITY
 ): WorldEnvironment {
+  const terrainDetail = THREE.MathUtils.clamp(quality.terrainDetail, 0.2, 1);
+  const particleScale = THREE.MathUtils.clamp(quality.particleScale, 0.1, 1);
+  const rainBudget = Math.max(120, Math.round(quality.rainParticles));
+  const scaled = (base: number, floor: number) => Math.max(floor, Math.round(base * terrainDetail));
   const group = new THREE.Group();
   group.name = 'NCRToKasauliWorld';
   const geometriesToDispose: THREE.BufferGeometry[] = [];
@@ -532,7 +559,7 @@ export function buildWorldEnvironment(
   ]);
 
   // Monsoon & Mountain Ascent 3D Rain Streak System (wind-slanted torrential sheets)
-  const rainCount = isSoftwareGl ? 850 : 1800;
+  const rainCount = isSoftwareGl ? Math.max(160, Math.round(rainBudget * 0.45)) : rainBudget;
   const rainPositions = new Float32Array(rainCount * 2 * 3);
   const rainDropSeeds: Array<{
     ox: number;
@@ -594,7 +621,7 @@ export function buildWorldEnvironment(
   const mistTex = new THREE.CanvasTexture(mistCanvas);
 
   // Road-surface Rain Splash / Mist Wash (skimming low over wet asphalt in torrential rain)
-  const splashCount = isSoftwareGl ? 130 : 300;
+  const splashCount = Math.max(24, Math.round((isSoftwareGl ? 130 : 300) * particleScale));
   const splashPositions = new Float32Array(splashCount * 3);
   const splashSeeds: Array<{ ox: number; oy: number; oz: number; driftX: number; driftZ: number }> = [];
   for (let i = 0; i < splashCount; i++) {
@@ -631,7 +658,7 @@ export function buildWorldEnvironment(
   group.add(rainSplashPoints);
 
   // Near-Corridor Drifting Mist Wisps (height-fog & Kasauli climb)
-  const mistCount = isSoftwareGl ? 110 : 240;
+  const mistCount = Math.max(20, Math.round((isSoftwareGl ? 110 : 240) * particleScale));
   const mistPositions = new Float32Array(mistCount * 3);
   const mistSeeds: Array<{ ox: number; oy: number; oz: number; driftX: number; driftZ: number }> = [];
   for (let i = 0; i < mistCount; i++) {
@@ -668,7 +695,7 @@ export function buildWorldEnvironment(
   group.add(mistPoints);
 
   // Large Mountain Valley & Ridge Fog Banks (volumetric-style low clouds during Kasauli ascent)
-  const bankCount = isSoftwareGl ? 68 : 140;
+  const bankCount = Math.max(16, Math.round((isSoftwareGl ? 68 : 140) * particleScale));
   const bankPositions = new Float32Array(bankCount * 3);
   const bankSeeds: Array<{ ox: number; oy: number; oz: number; driftX: number; driftZ: number }> = [];
   for (let i = 0; i < bankCount; i++) {
@@ -705,7 +732,7 @@ export function buildWorldEnvironment(
   group.add(fogBanksPoints);
 
   // Rear Tire Spray Particle System (kicks up water mist behind rear tires on wet asphalt)
-  const sprayCount = isSoftwareGl ? 64 : 140;
+  const sprayCount = Math.max(16, Math.round((isSoftwareGl ? 64 : 140) * particleScale));
   const sprayPositions = new Float32Array(sprayCount * 3);
   const spraySeeds: Array<{
     ox: number;
@@ -985,12 +1012,14 @@ export function buildWorldEnvironment(
     const panSpanZ = Math.max(18000, routeMaxZ - routeMinZ + panMargin * 2);
     const panCenterX = (routeMinX + routeMaxX) * 0.5;
     const panCenterZ = (routeMinZ + routeMaxZ) * 0.5;
-    const panSegX = isSoftwareGl
-      ? 96
-      : THREE.MathUtils.clamp(Math.round(panSpanX / 80), 160, 280);
-    const panSegZ = isSoftwareGl
-      ? 170
-      : THREE.MathUtils.clamp(Math.round(panSpanZ / 80), 160, 380);
+    const panSegX = scaled(
+      isSoftwareGl ? 96 : THREE.MathUtils.clamp(Math.round(panSpanX / 80), 160, 280),
+      48
+    );
+    const panSegZ = scaled(
+      isSoftwareGl ? 170 : THREE.MathUtils.clamp(Math.round(panSpanZ / 80), 160, 380),
+      64
+    );
     const panGeo = new THREE.PlaneGeometry(panSpanX, panSpanZ, panSegX, panSegZ);
     panGeo.rotateX(-Math.PI / 2);
     const panPos = panGeo.attributes.position as THREE.BufferAttribute;
@@ -1141,8 +1170,8 @@ export function buildWorldEnvironment(
     getSculptedHillY = getCustomPanTerrainY;
   } else {
   // Giant Multi-Layered Biome Plains Mesh (Haryana arid agricultural fields -> Punjab green fields -> Chandigarh & Doon apron)
-  const plainsSegX = isSoftwareGl ? 64 : 108;
-  const plainsSegZ = isSoftwareGl ? 92 : 156;
+  const plainsSegX = scaled(isSoftwareGl ? 64 : 108, 32);
+  const plainsSegZ = scaled(isSoftwareGl ? 92 : 156, 46);
   const plainsGeo = new THREE.PlaneGeometry(16000, 28000, plainsSegX, plainsSegZ);
   plainsGeo.rotateX(-Math.PI / 2);
   const plainsPosAttr = plainsGeo.attributes.position as THREE.BufferAttribute;
@@ -1292,7 +1321,7 @@ export function buildWorldEnvironment(
   };
 
   // Sculpted Shivalik -> Kasauli -> Narkanda Topographic DEM Mesh
-  const hillSegs = isSoftwareGl ? 175 : 280;
+  const hillSegs = scaled(isSoftwareGl ? 175 : 280, 88);
   const hillGeo = new THREE.PlaneGeometry(6600, 8800, hillSegs, hillSegs);
   hillGeo.rotateX(-Math.PI / 2);
   const posAttr = hillGeo.attributes.position as THREE.BufferAttribute;
@@ -1363,8 +1392,8 @@ export function buildWorldEnvironment(
   group.add(hillMesh);
 
   // Dedicated Uttarakhand Mussoorie / Dehradun Shivalik Forested Foothill DEM Mesh
-  const ukSegX = isSoftwareGl ? 48 : 96;
-  const ukSegZ = isSoftwareGl ? 96 : 186;
+  const ukSegX = scaled(isSoftwareGl ? 48 : 96, 24);
+  const ukSegZ = scaled(isSoftwareGl ? 96 : 186, 48);
   const ukHillGeo = new THREE.PlaneGeometry(2400, 10200, ukSegX, ukSegZ);
   ukHillGeo.rotateX(-Math.PI / 2);
   const ukPosAttr = ukHillGeo.attributes.position as THREE.BufferAttribute;

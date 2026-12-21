@@ -137,6 +137,74 @@ describe('unified Pan route resolution onto the detailed world', () => {
     assert.ok(path && path.path.includes('test_branch'));
   });
 
+  it('archives and restores Pan branches under unique city-pair ids', () => {
+    const world = new RouteNetwork();
+    const planA = computePanRouteSummary('gurugram', 'jaipur');
+    const planB = computePanRouteSummary('delhi', 'manali');
+    const a1 = world.activatePanBranch(planA);
+    assert.ok(a1.added.length >= 4);
+    const countAfterA = world.segmentList.length;
+    const pan1A = world.getSegment('pan_leg_1');
+    const aKm = pan1A.realKm;
+    const aPoints = pan1A.points.length;
+
+    const b1 = world.activatePanBranch(planB);
+    assert.ok(b1.added.length >= 4);
+    assert.ok(b1.archived.length >= 4);
+    const pan1B = world.getSegment('pan_leg_1');
+    assert.ok(pan1B.realKm !== aKm || pan1B.points.length !== aPoints, 'pan_leg_1 must now be B');
+    assert.ok(world.segmentList.some((s) => s.id.startsWith('arch_gurugram_jaipur_')));
+
+    const a2 = world.activatePanBranch(planA);
+    assert.equal(a2.restored, true);
+    assert.equal(a2.added.length, 0);
+    const pan1A2 = world.getSegment('pan_leg_1');
+    assert.equal(pan1A2.realKm, aKm);
+    assert.equal(pan1A2.points.length, aPoints);
+    // Restoring renames geometry; it never duplicates it.
+    assert.equal(world.segmentList.length, countAfterA + b1.added.length);
+    assert.equal(new Set(world.segmentList.map((s) => s.id)).size, world.segmentList.length);
+  });
+
+  it('rewires junction options when a segment is renamed', () => {
+    const world = new RouteNetwork();
+    const origin = world.getSegment('spr_gurugram');
+    const nextId = origin.nextOptions[0].targetSegmentId;
+    const targetBefore = world.getSegment(nextId);
+    assert.ok(targetBefore.prevOptions.some((o) => o.targetSegmentId === 'spr_gurugram'));
+    assert.equal(world.renameSegment('spr_gurugram', 'spr_gurugram_renamed'), true);
+    assert.equal(origin.nextOptions[0].targetSegmentId, nextId);
+    assert.ok(targetBefore.prevOptions.some((o) => o.targetSegmentId === 'spr_gurugram_renamed'));
+    assert.equal(world.renameSegment('spr_gurugram_renamed', 'dwarka_expy'), false, 'no overwrite');
+    world.renameSegment('spr_gurugram_renamed', 'spr_gurugram');
+  });
+
+  it('re-activating the same branch is idempotent', () => {
+    const world = new RouteNetwork();
+    const plan = computePanRouteSummary('gurugram', 'haridwar');
+    world.activatePanBranch(plan);
+    const count = world.segmentList.length;
+    const again = world.activatePanBranch(plan);
+    assert.equal(again.restored, true);
+    assert.equal(again.added.length, 0);
+    assert.equal(world.segmentList.length, count);
+  });
+
+  it('keeps a distinct archive when the same city pair has a different corridor', () => {
+    const world = new RouteNetwork();
+    const plan = computePanRouteSummary('gurugram', 'jaipur');
+    world.activatePanBranch(plan);
+    const variant = { ...plan, roadKm: plan.roadKm + 40 };
+    const second = world.activatePanBranch(variant);
+    assert.ok(second.added.length >= 4);
+    // Activating a third corridor archives both variants instead of consuming them.
+    world.activatePanBranch(computePanRouteSummary('delhi', 'shimla'));
+    const keyA = `arch_gurugram_jaipur_${Math.round(plan.roadKm)}_pan_leg_1`;
+    const keyB = `arch_gurugram_jaipur_${Math.round(variant.roadKm)}_pan_leg_1`;
+    assert.ok(world.segments.has(keyA), keyA);
+    assert.ok(world.segments.has(keyB), keyB);
+  });
+
   it('drives plan progress and destination from a unified plan without custom-pan mode', () => {
     const world = new RouteNetwork();
     const route = resolveUnifiedPanRoute(computePanRouteSummary('gurugram', 'shimla'), world);

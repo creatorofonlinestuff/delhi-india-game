@@ -64,6 +64,11 @@ import {
 import type { GeographicRoute } from '../world/geographicRoute';
 import { resolveUnifiedPanRoute } from '../world/unifiedRouteMap';
 import {
+  AdaptiveFrameGovernor,
+  classifyHardware,
+  probeHardwareCapabilities,
+} from '../graphics/adaptiveGovernor';
+import {
   hasExplicitTeleportIntent,
   resolveTeleportTarget,
   TELEPORT_DESTINATIONS,
@@ -369,6 +374,9 @@ export class DriveSimulation extends xb.Script {
   private activePanMinutes = 7;
   /** Pan plan resolved onto the one detailed world (null when off-corridor). */
   private activeUnifiedPlan: CustomPanRoutePlan | null = null;
+  private frameGovernor: AdaptiveFrameGovernor | null = null;
+  private lastGovernorApplyMs = 0;
+  private lastGovernorHudMs = 0;
 
   private config: VehicleConfig = {
     speedLimitEnforced: true,
@@ -565,10 +573,20 @@ export class DriveSimulation extends xb.Script {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(
-      this.isSoftwareGl ? 0.72 : Math.min(window.devicePixelRatio, 2)
-    );
-    renderer.shadowMap.enabled = !this.isSoftwareGl;
+    const hardwareProbe = probeHardwareCapabilities(renderer.domElement);
+    this.frameGovernor = new AdaptiveFrameGovernor({
+      probe: classifyHardware({
+        renderer: hardwareProbe.renderer,
+        vendor: hardwareProbe.vendor,
+        hardwareConcurrency: hardwareProbe.hardwareConcurrency,
+        deviceMemoryGb: hardwareProbe.deviceMemoryGb,
+        isSoftwareGl: this.isSoftwareGl || hardwareProbe.isSoftwareGl,
+      }),
+      basePixelRatio: this.isSoftwareGl ? 0.75 : undefined,
+    });
+    const bootBudget = this.frameGovernor.budget;
+    renderer.setPixelRatio(bootBudget.preferredPixelRatio);
+    renderer.shadowMap.enabled = !this.isSoftwareGl && bootBudget.shadowMapSize > 0;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const scene = xb.core.scene;
@@ -581,7 +599,8 @@ export class DriveSimulation extends xb.Script {
       scene,
       this.network,
       this.mats,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.environmentQuality()
     );
     this.staticColliders = buildStaticCollidersFromNetwork(this.network);
     this.clearanceViolations = validateFlyoverClearances(this.network);
@@ -4084,6 +4103,40 @@ export class DriveSimulation extends xb.Script {
     return { ...input, throttle: false, brake: true };
   }
 
+  private environmentQuality(): {
+    terrainDetail: number;
+    particleScale: number;
+    foliageDensity: number;
+    rainParticles: number;
+  } {
+    const budget = this.frameGovernor?.budget;
+    return {
+      terrainDetail: budget?.terrainDetail ?? 1,
+      particleScale: budget ? Math.min(1, budget.rainParticles / 1800) : 1,
+      foliageDensity: budget?.foliageDensity ?? 1,
+      rainParticles: budget?.rainParticles ?? 1800,
+    };
+  }
+
+  /**
+   * Feeds real frame time to the governor and applies the smoothed render
+   * scale at most twice a second (avoids resize thrash). Tier budgets are
+   * applied at world-build time; the PID trims DPR inside the tier live.
+   */
+  private updateFrameGovernor(frameMs: number, nowMs: number): void {
+    if (!this.frameGovernor) return;
+    const sample = this.frameGovernor.sample(frameMs);
+    if (sample.changed && nowMs - this.lastGovernorApplyMs > 500) {
+      const renderer = xb.core.renderer as THREE.WebGLRenderer | undefined;
+      if (renderer) renderer.setPixelRatio(sample.pixelRatio);
+      this.lastGovernorApplyMs = nowMs;
+    }
+    if (this.expeditionHud && nowMs - this.lastGovernorHudMs > 300) {
+      this.lastGovernorHudMs = nowMs;
+      this.expeditionHud.updateQuality(sample);
+    }
+  }
+
   update(): void {
     const nowMs = performance.now();
     const wallDeltaMs = nowMs - this.lastClockMs;
@@ -4095,6 +4148,7 @@ export class DriveSimulation extends xb.Script {
     }
     const rawDt = Math.min(wallDeltaMs / 1000, 0.05);
     this.lastClockMs = nowMs;
+    this.updateFrameGovernor(wallDeltaMs, nowMs);
 
     this.mats.streamUniforms.uTime.value += rawDt;
     const anchorPos =
@@ -4397,6 +4451,14 @@ export class DriveSimulation extends xb.Script {
         spacingM,
         weatherMode: this.config.weatherMode,
         timeOfDayHours: this.playerState.timeOfDayHours,
+        // Engines are computed only when the console is opened: no background
+        // TDCH/HJB/terrain work competing with the drive or the boot.
+        autoCompute: false,
+        initialQuality: this.frameGovernor?.snapshot(),
+        onQualityModeChange: (mode) => {
+          const snapshot = this.frameGovernor?.setMode(mode);
+          if (snapshot) this.expeditionHud?.updateQuality(snapshot);
+        },
         store: new ExpeditionStore({
           namespace: 'ncr_expedition',
           replicaId: `drive-${Math.random().toString(36).slice(2, 8)}`,
@@ -5546,6 +5608,7 @@ export class DriveSimulation extends xb.Script {
     if (unified) {
       const wasTitle = this.phase === 'title';
       this.activeUnifiedPlan = unified.plan;
+      this.network.archiveActivePanLegs();
       this.network.setActivePanPlan(null);
       this.network.setActiveUnifiedPlan(unified.plan);
       if (unified.destinationId) this.config.destinationId = unified.destinationId;
@@ -5588,19 +5651,26 @@ export class DriveSimulation extends xb.Script {
     this.gpsEmitter.reset();
     this.hud.showGpsExitAlert(null);
 
-    this.worldEnv.dispose();
-    this.network = new RouteNetwork(plan);
-    this.worldEnv = buildWorldEnvironment(
-      xb.core.scene,
-      this.network,
-      this.mats,
-      this.isSoftwareGl
-    );
-    if (!this.legacyWorldVisible) {
-      this.worldEnv.setSceneryVisible(false);
+    // Grow the one persistent world: archive the previous Pan legs under their
+    // city-pair ids, then either restore this corridor or append it. Earlier
+    // corridors are never deleted, and pan_leg_1..4 always mean the active one.
+    const activation = this.network.activatePanBranch(plan);
+    if (activation.added.length > 0) {
+      this.worldEnv.dispose();
+      this.worldEnv = buildWorldEnvironment(
+        xb.core.scene,
+        this.network,
+        this.mats,
+        this.isSoftwareGl,
+        this.environmentQuality()
+      );
+      if (!this.legacyWorldVisible) {
+        this.worldEnv.setSceneryVisible(false);
+      }
     }
     this.staticColliders = buildStaticCollidersFromNetwork(this.network);
     this.playerState = createInitialPlayerState(this.network);
+    jumpPlayerToSegment(this.network, this.playerState, 'pan_leg_1', 0.02, 0);
     setTurnSignalMode(this.turnSignalState, 'off', performance.now(), this.playerState.segmentId);
     this.stepTurnSignalEffects(performance.now());
     this.ekf.reset(

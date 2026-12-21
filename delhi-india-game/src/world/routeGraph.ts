@@ -3153,6 +3153,80 @@ export class RouteNetwork {
     this._customPanPlan = plan;
   }
 
+  /**
+   * Renames a segment in place, rewiring every junction option that referenced
+   * it. Geometry and meshes are untouched, so the world does not need a rebuild.
+   */
+  renameSegment(oldId: string, newId: string): boolean {
+    if (oldId === newId) return true;
+    const segment = this.segments.get(oldId);
+    if (!segment || this.segments.has(newId)) return false;
+    this.segments.delete(oldId);
+    segment.id = newId;
+    this.segments.set(newId, segment);
+    for (const other of this.segmentList) {
+      for (const option of other.nextOptions) {
+        if (option.targetSegmentId === oldId) option.targetSegmentId = newId;
+      }
+      for (const option of other.prevOptions) {
+        if (option.targetSegmentId === oldId) option.targetSegmentId = newId;
+      }
+    }
+    return true;
+  }
+
+  /** Deterministic archive namespace for one plan: city pair + rounded distance. */
+  private panArchiveKey(plan: CustomPanRoutePlan): string {
+    return `${plan.start.id}_${plan.end.id}_${Math.round(plan.roadKm)}`;
+  }
+
+  /**
+   * Moves the currently active `pan_leg_*` segments into a per-city-pair
+   * archive. This frees the legacy ids for the next route while keeping every
+   * earlier corridor in the same network (never deleted).
+   */
+  archiveActivePanLegs(): string[] {
+    const key = this._customPanPlan ? this.panArchiveKey(this._customPanPlan) : 'misc';
+    const archived: string[] = [];
+    for (const segment of [...this.segmentList]) {
+      if (!/^pan_leg_/.test(segment.id)) continue;
+      const base = `arch_${key}_${segment.id}`;
+      let archiveId = base;
+      let suffix = 2;
+      while (this.segments.has(archiveId)) archiveId = `${base}_${suffix++}`;
+      if (this.renameSegment(segment.id, archiveId)) archived.push(archiveId);
+    }
+    return archived;
+  }
+
+  /**
+   * Activates a Pan plan on the persistent world. If that exact corridor was
+   * driven before, its archived legs are renamed back to the legacy ids (no new
+   * geometry). Otherwise the legs are appended with unique ids. `pan_leg_1..4`
+   * always describe the active route, so legacy HUD/physics code keeps working.
+   */
+  activatePanBranch(plan: CustomPanRoutePlan): {
+    added: string[];
+    restored: boolean;
+    archived: string[];
+  } {
+    const archived = this.archiveActivePanLegs();
+    const key = this.panArchiveKey(plan);
+    const expected = plan.segments.map((segment) => segment.id);
+    const archiveIds = expected.map((id) => `arch_${key}_${id}`);
+    const canRestore = archiveIds.every((id) => this.segments.has(id));
+    let added: string[] = [];
+    if (canRestore) {
+      expected.forEach((id, index) => {
+        this.renameSegment(archiveIds[index], id);
+      });
+    } else {
+      added = this.appendSegments(plan.segments);
+    }
+    this._customPanPlan = plan;
+    return { added, restored: canRestore, archived };
+  }
+
   /** A plan resolved onto this network's canonical segments (no world rebuild). */
   setActiveUnifiedPlan(plan: CustomPanRoutePlan | null): void {
     this._unifiedPanPlan = plan;

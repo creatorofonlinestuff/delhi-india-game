@@ -46,6 +46,12 @@ import {
   type TdchHierarchy,
 } from '../lib/math/tdchRouter';
 import { ExpeditionStore, type ExpeditionSnapshot } from '../lib/sync/expeditionStore';
+import {
+  formatFpsPill,
+  QUALITY_MODE_OPTIONS,
+  type GovernorSnapshot,
+  type QualityMode,
+} from '../graphics/adaptiveGovernor';
 
 export interface ParetoRouteOption {
   id: string;
@@ -389,11 +395,13 @@ export interface ExpeditionHudCallbacks {
   onRouteSelect?: (id: string) => void;
   onScout?: (action: ScoutingAction) => void;
   onWeightsChange?: (weights: RouteWeights) => void;
+  onQualityModeChange?: (mode: QualityMode) => void;
 }
 
 export interface ExpeditionHudOptions extends ExpeditionScenarioInput, ExpeditionHudCallbacks {
   store?: ExpeditionStore | null;
   autoCompute?: boolean;
+  initialQuality?: GovernorSnapshot;
 }
 
 interface HudPlayerUpdate {
@@ -415,7 +423,8 @@ export class ExpeditionCommandHud {
   private readonly store: ExpeditionStore | null;
   private scenario: ExpeditionHudScenario | null = null;
   private open = false;
-  private activeTab: 'route' | 'gnc' | 'traffic' | 'scout' | 'summits' = 'route';
+  private activeTab: 'route' | 'gnc' | 'traffic' | 'scout' | 'summits' | 'quality' = 'route';
+  private quality: GovernorSnapshot | null;
   private player: HudPlayerUpdate = {
     speedKmh: 0,
     altitudeM: 1250,
@@ -440,6 +449,7 @@ export class ExpeditionCommandHud {
   constructor(host: HTMLElement, options: ExpeditionHudOptions = {}) {
     this.options = options;
     this.store = options.store ?? null;
+    this.quality = options.initialQuality ?? null;
     this.root = document.createElement('div');
     this.root.className = 'x-hud';
     this.root.dataset.open = 'false';
@@ -474,7 +484,7 @@ export class ExpeditionCommandHud {
   private renderSkeleton(): void {
     this.root.innerHTML = `
       <button class="x-hud-toggle x-btn x-btn-primary" data-x-toggle type="button" aria-expanded="false">
-        <span class="x-hud-toggle-dot"></span> Expedition
+        <span class="x-hud-toggle-dot"></span> Expedition <span class="x-fps-pill" data-x-fps-pill>-- FPS</span>
       </button>
       <section class="x-hud-panel" role="dialog" aria-label="Expedition command center" data-x-panel-root>
         <header class="x-hud-header">
@@ -493,6 +503,7 @@ export class ExpeditionCommandHud {
           <button class="x-tab" role="tab" data-x-tab="traffic" type="button">Traffic</button>
           <button class="x-tab" role="tab" data-x-tab="scout" type="button">Scout</button>
           <button class="x-tab" role="tab" data-x-tab="summits" type="button">Summits</button>
+          <button class="x-tab" role="tab" data-x-tab="quality" type="button">Quality</button>
         </nav>
         <div class="x-hud-content">
           <div class="x-panel is-active" data-x-panel="route">
@@ -550,6 +561,16 @@ export class ExpeditionCommandHud {
               <div class="x-card-content x-summit-list" data-x-summits></div>
             </div>
           </div>
+          <div class="x-panel" data-x-panel="quality">
+            <div class="x-card">
+              <div class="x-card-header"><h3 class="x-card-title">Adaptive Frame Governor</h3><span class="x-badge x-badge-active" data-x-fps>-- FPS</span></div>
+              <div class="x-card-content">
+                <div class="x-segmented" data-x-quality-modes></div>
+                <div class="x-metric-grid" data-x-quality-metrics></div>
+                <div class="x-hint" data-x-quality-hint>Hardware probe pending.</div>
+              </div>
+            </div>
+          </div>
         </div>
         <footer class="x-hud-footer">
           <span data-x-footer>Offline · engines idle</span>
@@ -582,6 +603,13 @@ export class ExpeditionCommandHud {
       } else if (target.closest('[data-x-scout]')) {
         const action = target.closest<HTMLElement>('[data-x-scout]')!.dataset.xScout as ScoutingAction;
         this.runScout(action);
+      } else if (target.closest('[data-x-quality-mode]')) {
+        const mode = target.closest<HTMLElement>('[data-x-quality-mode]')!.dataset.xQualityMode as QualityMode;
+        this.options.onQualityModeChange?.(mode);
+        if (this.quality) {
+          this.quality = { ...this.quality, mode };
+          this.renderQuality();
+        }
       }
     });
     this.root.addEventListener('input', (event) => {
@@ -609,6 +637,10 @@ export class ExpeditionCommandHud {
   }
 
   private renderPanel(): void {
+    if (this.activeTab === 'quality') {
+      this.renderQuality();
+      return;
+    }
     if (!this.scenario) {
       const panel = this.root.querySelector<HTMLElement>(`[data-x-panel="${this.activeTab}"]`);
       if (panel) panel.querySelector('.x-loading')?.remove();
@@ -632,6 +664,7 @@ export class ExpeditionCommandHud {
     this.renderSummits();
     this.renderAtmosphere();
     this.renderRouterStats();
+    this.renderQuality();
     this.renderFooter();
     this.renderSaveBadge();
   }
@@ -894,6 +927,61 @@ export class ExpeditionCommandHud {
     void this.persist({ lastScoutAction: action, lastScoutAt: Date.now() });
   }
 
+  /** Live governor telemetry from the adaptive PID scaler. */
+  updateQuality(quality: GovernorSnapshot): void {
+    this.quality = quality;
+    this.renderQuality();
+  }
+
+  private renderQuality(): void {
+    const quality = this.quality;
+    const pill = this.root.querySelector<HTMLElement>('[data-x-fps-pill]');
+    if (pill && quality) pill.textContent = formatFpsPill(quality);
+    const badge = this.root.querySelector<HTMLElement>('[data-x-fps]');
+    if (badge && quality) {
+      badge.textContent = `${Math.round(quality.fps)} FPS · ${quality.emaFrameMs.toFixed(1)} ms`;
+    }
+    const modes = this.root.querySelector<HTMLElement>('[data-x-quality-modes]');
+    if (modes) {
+      modes.innerHTML = QUALITY_MODE_OPTIONS.map(
+        (option) =>
+          `<button class="x-seg-btn ${quality?.mode === option.id ? 'is-active' : ''}" data-x-quality-mode="${option.id}" type="button">${option.label}</button>`
+      ).join('');
+    }
+    const metrics = this.root.querySelector<HTMLElement>('[data-x-quality-metrics]');
+    const hint = this.root.querySelector<HTMLElement>('[data-x-quality-hint]');
+    if (!quality) {
+      if (metrics) metrics.innerHTML = '';
+      if (hint) hint.textContent = 'Waiting for the first frame sample from the governor.';
+      return;
+    }
+    const budget = quality.budget;
+    if (metrics) {
+      const rows: Array<[string, string]> = [
+        ['Tier', `${budget.label} · T${budget.tier}`],
+        ['Pixel ratio', quality.pixelRatio.toFixed(2)],
+        ['EMA frame', `${quality.emaFrameMs.toFixed(1)} ms`],
+        ['Detail scale', quality.detailScale.toFixed(2)],
+        ['Terrain detail', budget.terrainDetail.toFixed(2)],
+        ['Shader octaves', String(budget.shaderOctaves)],
+        ['Foliage budget', `${Math.round(budget.foliageDensity * 100)}%`],
+        ['Rain streaks', String(budget.rainParticles)],
+      ];
+      metrics.innerHTML = rows
+        .map(
+          ([label, value]) =>
+            `<div class="x-metric"><span>${label}</span><strong>${value}</strong></div>`
+        )
+        .join('');
+    }
+    if (hint) {
+      hint.textContent =
+        quality.mode === 'auto'
+          ? `Auto PID is scaling render resolution inside ${budget.label}. Shadow map ${budget.shadowMapSize || 'off'} · target ${budget.targetFrameMs.toFixed(0)} ms.`
+          : `Manual override: ${budget.label}. The PID still trims pixel ratio within the tier's ${budget.pixelRatioMin.toFixed(2)}–${budget.pixelRatioMax.toFixed(2)} range.`;
+    }
+  }
+
   update(player: Partial<HudPlayerUpdate>, nowMs = performance.now()): void {
     Object.assign(this.player, player);
     if (this.open && nowMs - this.lastGncRenderMs > 140) {
@@ -909,7 +997,9 @@ export class ExpeditionCommandHud {
     const toggle = this.root.querySelector<HTMLElement>('[data-x-toggle]');
     toggle?.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
-      this.ensureScenario();
+      // Quality telemetry is independent of the route engines, so opening the
+      // console there stays instant even on a Featherweight device.
+      if (this.activeTab !== 'quality') this.ensureScenario();
       this.renderPanel();
     }
   }
